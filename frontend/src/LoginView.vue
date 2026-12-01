@@ -1,4 +1,5 @@
 <script setup>
+import { authPath } from "./v2";
 import { ref } from "vue";
 import { useRouter } from "vue-router";
 import { http, errorMessage } from "./orders";
@@ -15,12 +16,12 @@ async function login() {
   pending.value = true;
   error.value = "";
   try {
-    const { data } = await http.post("/auth/login", {
+    const { data } = await http.post(authPath + "/login", {
       username: username.value.trim(),
       password: password.value,
     });
     sessionStorage.setItem("dorm-repair-token", data.accessToken);
-    session.user = (await http.get("/auth/me")).data;
+    session.user = (await http.get(authPath + "/me")).data;
     await router.replace(rolePath());
   } catch (failure) {
     clearSession();
@@ -36,22 +37,27 @@ async function login() {
 </script>
 
 <template>
-  <section style="max-width: 380px; margin: 48px auto">
-    <h1>登录宿舍报修系统</h1>
-    <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <el-form label-position="top" @submit.prevent="login">
-      <el-form-item label="账号"
-        ><el-input v-model="username" autocomplete="username"
-      /></el-form-item>
-      <el-form-item label="密码"
-        ><el-input
-          v-model="password"
-          type="password"
-          autocomplete="current-password"
-      /></el-form-item>
-      <el-button type="primary" native-type="submit" :loading="pending"
-        >登录</el-button
-      >
-    </el-form>
+  <section class="login-screen" data-enter>
+    <div class="login-art" aria-hidden="true">
+      <div class="hero-windows"><i /><i /><i /><i /><i /><i /></div>
+    </div>
+    <div class="login-form">
+      <h1>登录宿舍报修</h1>
+      <el-alert v-if="error" :title="error" type="error" :closable="false" />
+      <el-form label-position="top" @submit.prevent="login">
+        <el-form-item label="账号"
+          ><el-input v-model="username" autocomplete="username"
+        /></el-form-item>
+        <el-form-item label="密码"
+          ><el-input
+            v-model="password"
+            type="password"
+            autocomplete="current-password"
+        /></el-form-item>
+        <el-button type="primary" native-type="submit" :loading="pending"
+          >登录</el-button
+        >
+      </el-form>
+    </div>
   </section>
 </template>
