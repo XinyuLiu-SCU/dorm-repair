@@ -1,0 +1,15 @@
+{
+  "name": "dorm-repair-v2-browser-verification",
+  "private": true,
+  "scripts": {
+    "test:core": "node core.cjs",
+    "test:extended": "node extended.cjs",
+    "test:safety": "node safety.cjs",
+    "test:records-images": "node records-images.cjs",
+    "test:accounts": "node accounts.cjs",
+    "test:pagination": "node pagination.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.56.1"
+  }
+}

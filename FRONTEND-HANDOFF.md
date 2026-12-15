@@ -1,3 +1,13 @@
+# 2026-12-02 本地V2联调补充（待验收，未推送）
+
+独立integration/v2-final-review以8b278ca后端、c54f487前端为基线，仅修复业务/数据/入口；队友原CSS、Vue style块与内联样式保持一致，不进行视觉重做。前端127.0.0.1:5192连接V2隔离18081，原5173仍为V1.1。启动隔离服务时沿用原凭据及V2_JWT_SECRET，并设置CORS_ORIGINS为http://localhost:5173,http://127.0.0.1:5192。
+
+当前已接入真实V2资料/图片/地址、正式成单、预约/异常/返工/评价、派单/流程图及管理权限。结果、截图及限制以V2-FRONTEND-INTEGRATION-REPORT.md和FULLSTACK-COVERAGE-MATRIX.md为准，浏览器重放说明见frontend/tests/v2/README.md。没有新后端接口、表、权限或新模块。
+
+以下为此前A至核心阶段交接历史参考；涉及“尚未接入”的旧描述以本节现状为准。不得将本地账号密码或证据目录推送Git，不修改队友原UI样式。
+
+---
+
 # 前端并行对接清单（V2.0 Final）
 
 继续复用仓库frontend/，已存在LoginView.vue、RepairWorkspace.vue、session.js及orders.js；不要另起Vue工程或重做布局。当前旧工作台仍面向V1，新V2功能按下面稳定接口增加页面/面板。

@@ -1,9 +1,26 @@
-# Vue前端
+# 宿舍报修前端 V2
 
-从仓库根目录阅读README.md：后端在backend/，前端在frontend/。默认开发需复制.env.example为本地.env.local并启用live，不把模拟页面当真实验收。
+使用 Node.js 22 或更新版本。执行 npm ci，再执行 npm run dev。默认使用真实 V2 接口和本机 18081 后端，开发页面端口为 5192。后端 CORS_ORIGINS 需要允许 http://127.0.0.1:5192。可复制 .env.example 为 .env.local 修改后端地址。显式使用 VITE_DATA_MODE=demo 可进入演示模式。
 
-安装：`npm.cmd --prefix frontend ci`（仓库根目录执行）。启动：`powershell -ExecutionPolicy Bypass -File scripts/start-frontend.ps1`。
+本次以 feature/v2-development 的 8b278ca55a456bf3267d6d7f5f090d5b0983d1d8 为接口依据，采用自然有机风，流程及设施弹窗采用建筑图纸网格。
 
-验证：在frontend目录执行`npm.cmd run lint`和`npm.cmd run build`。
+菜单按 permissions 展示。包括报修与工单、真实 BPMN 弹窗、推荐派单、预约与维修资源、用户、角色权限矩阵、审计、空间、维修分类、设施和入住资料管理及个人资料。
 
-Vite使用5173并代理/api到18080，Token保存在当前标签页sessionStorage。源码保持Vue3、Element Plus及现有布局。详细接口见根目录FRONTEND-API.md；历史浏览器报告见docs/v1.1/V1.1-FINAL-REVIEW.md。
+当前限制
+
+- 已验证三个测试账号登录及各管理列表、工单档案、推荐、统计、资源等读取接口。浏览器已检查登录、管理员、BPMN 弹窗、角色矩阵和资源页面。权限变更、重置密码及全部业务状态转换尚未逐项执行。
+- 设施接口 canSubmitOrder=false 时仅展示设施档案。
+- 管理列表采用服务端分页，权限矩阵展示当前页角色。
+- 资源页面可加载一周排程，预约记录通过当前账号可见工单的真实预约接口汇集。
+- 草稿支持跨会话恢复、修订查看和放弃。地址支持新增、编辑、默认和停用。房间编辑当前使用房间编号输入。
+
+
+验证补充：已通过真实浏览器保存合成维修人员的资源设置，已检查预约周排程。当前生产包存在单个 JavaScript 资源体积警告，尚未进行首屏性能优化。
+
+本轮完善
+- 菜单按报修与维修、宿舍与设施资料、账号与权限分组。
+- 设施台账改为设施管理，安全审计改为账号操作记录，页面增加用途与空数据指引。
+- 工单列表可直接打开真实 BPMN 流程图，查看详情后自动滚动到工单区域。
+- 派单弹窗增加技能、负载、位置三维真实评分对比及排除原因说明。
+- 操作历史按后端 action 显示具体中文事件，权限与枚举状态增加中文说明。
+- 新增设施等表单补齐必要字段检查。

@@ -314,9 +314,22 @@ onMounted(refresh);
 </script>
 
 <template>
-  <header>
-    <h1>{{ labels[role] }}</h1>
-    <p>查看报修进度并处理当前工单。</p>
+  <header class="workspace-hero" data-enter>
+    <div>
+      <h1>{{ labels[role] }}</h1>
+      <p>
+        {{
+          {
+            student: "提交宿舍故障，随时查看维修进度。",
+            admin: "审核待办、分配维修人员，跟进工单处理。",
+            repairer: "查看分派给你的任务，记录维修结果。",
+          }[role]
+        }}
+      </p>
+    </div>
+    <div class="hero-windows" aria-hidden="true">
+      <i /><i /><i /><i /><i /><i />
+    </div>
   </header>
   <section class="metrics" aria-label="工单统计">
     <div>
@@ -340,7 +353,7 @@ onMounted(refresh);
 
   <section v-if="!live && role !== 'admin'" class="panel identity">
     <label for="identity"
-      >联调{{ role === "student" ? "学生" : "维修人员" }} ID</label
+      >{{ role === "student" ? "学生" : "维修人员" }} ID</label
     >
     <el-input-number
       id="identity"

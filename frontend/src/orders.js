@@ -3,11 +3,12 @@ import axios from "axios";
 export const http = axios.create({ baseURL: "/api", timeout: 8000 });
 http.interceptors.request.use((request) => {
   const token = sessionStorage.getItem("dorm-repair-token");
-  if (token) request.headers.Authorization = "Bearer " + token;
+  if (token && !request.url?.endsWith("/auth/login"))
+    request.headers.Authorization = "Bearer " + token;
   return request;
 });
 
-export const live = import.meta.env.VITE_DATA_MODE === "live";
+export const live = import.meta.env.VITE_DATA_MODE !== "demo";
 const endpoint = "/repair-orders";
 const storageKey = "dorm-repair-demo-v1";
 const initialOrders = [

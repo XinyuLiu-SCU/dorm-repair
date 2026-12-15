@@ -120,7 +120,34 @@ class CoreHttpTest {
  }
  JsonNode op(Scenario s,String action,String token,Map<String,Object>body,int status)throws Exception{var b=new HashMap<>(body);var o=call("GET","/api/v2/orders/"+s.order().path("id").asText(),s.student().token(),null,200);b.put("version",o.path("version").asInt());return call("POST","/api/v2/orders/"+o.path("id").asText()+"/"+action,token,b,status);}
  JsonNode assign(Scenario s)throws Exception{op(s,"review",admin,Map.of("approved",true),200);return op(s,"assign",admin,Map.of("repairerId",Long.toString(s.worker().id())),200);}
- JsonNode appointment(Scenario s,int days)throws Exception{var start=java.time.OffsetDateTime.now().plusDays(days).plusHours(1);return op(s,"appointment",s.worker().token(),Map.of("startAt",start.toString(),"endAt",start.plusHours(1).toString()),200);}
+ JsonNode appointment(Scenario s,int days)throws Exception{var start=java.time.OffsetDateTime.now().plusDays(days).plusHours(1);return op(s,"appointment",s.worker().token(),Map.of("startAt",start.toString(),"endAt",start.plusHours(1).toString(),"reason","Synthetic scheduling change"),200);}
+
+ @Test void studentWindowAutomaticallySchedulesAndChangesRequireConfirmation()throws Exception{
+  var s=scenario(true);var assigned=assign(s);assertEquals("START",assigned.path("stage").asText());
+  assertEquals("CONFIRMED",assigned.path("appointments").get(0).path("status").asText());
+  var start=java.time.OffsetDateTime.now().plusDays(3);
+  op(s,"appointment",s.worker().token(),Map.of("startAt",start.toString(),"endAt",start.plusHours(1).toString()),400);
+  assertEquals("START",call("GET","/api/v2/orders/"+s.order().path("id").asText(),s.student().token(),null,200).path("stage").asText());
+  assertEquals("APPOINTMENT",appointment(s,3).path("stage").asText());
+  op(s,"start",s.worker().token(),Map.of(),409);
+  assertEquals("START",op(s,"appointment/decision",s.student().token(),Map.of("accepted",true),200).path("stage").asText());
+  op(s,"start",s.worker().token(),Map.of(),200);
+ }
+ @Test void unknownFacilityFaultRequiresClassificationBeforeDispatch()throws Exception{
+  var s=scenario(false);var student=s.student().token();
+  String facility=jdbc.queryForObject("select facility_id::text from repair_draft_revision where id=?",String.class,Long.parseLong(s.revision()));
+  var draft=call("POST","/api/v2/drafts",student,Map.of("facilityId",facility,"needsClassification",true,"description","Water under the fixture","contactName","Student","phone","00000000000"),200);
+  assertTrue(draft.path("complete").asBoolean());String base="/api/v2/drafts/"+draft.path("id").asText();
+  var revision=call("GET",base,student,null,200).path("revision");
+  var order=call("POST",base+"/submit",student,Map.of("version",1,"revisionId",revision.path("id").asText()),200);
+  assertTrue(order.path("snapshot").path("itemSnapshot").path("needsClassification").asBoolean());
+  var unknown=new Scenario(s.student(),s.worker(),order,s.item(),s.building(),draft.path("id").asText(),revision.path("id").asText());
+  op(unknown,"review",admin,Map.of("approved",true),400);
+  var classified=op(unknown,"review",admin,Map.of("approved",true,"itemId",s.item()),200);
+  assertEquals("ASSIGN",classified.path("stage").asText());
+  assertEquals(s.item(),classified.path("snapshot").path("itemId").asText());
+  op(unknown,"assign",admin,Map.of("repairerId",Long.toString(s.worker().id())),200);
+ }
  @Test void normalRealProcessAndEvaluation()throws Exception{var s=scenario(false);String id=s.order().path("id").asText();assertFalse(s.order().path("processInstanceId").asText().isBlank());assertEquals("CONVERTED",jdbc.queryForObject("select state from repair_draft where id=?",String.class,Long.parseLong(s.draft())));assertEquals(1,call("GET","/api/v2/workflow/tasks",admin,null,200).path("total").asInt());var rec=call("GET","/api/v2/orders/"+id+"/recommendations",admin,null,200);assertEquals(1,rec.path("candidates").size());assertTrue(rec.path("adminConfirmationRequired").asBoolean());assign(s);assertEquals("START",appointment(s,1).path("stage").asText());op(s,"start",s.worker().token(),Map.of(),200);op(s,"result",s.worker().token(),Map.of("description","Replaced synthetic seal","materials",List.of(Map.of("name","Seal","quantity",2))),200);var completed=op(s,"acceptance",s.student().token(),Map.of("accepted",true),200);assertEquals("COMPLETED",completed.path("status").asText());assertEquals(1,completed.path("records").size());assertTrue(call("GET","/api/v2/orders/"+id+"/workflow",admin,null,200).path("ended").asBoolean());op(s,"evaluation",s.student().token(),Map.of("stars",5,"comment","Synthetic excellent"),200);op(s,"evaluation",s.student().token(),Map.of("stars",5),409);assertEquals(1,call("GET","/api/v2/statistics",admin,null,200).path("ratings").path("count").asInt());var response=HTTP.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/api/v2/orders/"+id+"/bpmn")).header("Authorization","Bearer "+admin).GET().build(),HttpResponse.BodyHandlers.ofString());assertEquals(200,response.statusCode());assertTrue(response.body().contains("subProcess"));assertTrue(call("GET","/api/v2/orders/"+id+"/events",admin,null,200).path("total").asInt()>=8);}
  @Test void rejectionDuplicateAndCrossUserIsolation()throws Exception{var s=scenario(false);String id=s.order().path("id").asText();var other=student();call("GET","/api/v2/orders/"+id,other.token(),null,404);call("GET","/api/v2/orders",other.token(),null,200);call("GET","/api/v2/orders/"+id,null,null,401);op(s,"review",s.student().token(),Map.of("approved",true),403);call("POST","/api/v2/drafts/"+s.draft()+"/submit",s.student().token(),Map.of("version",1,"revisionId",s.revision()),409);var reject=op(s,"review",admin,Map.of("approved",false,"note","Synthetic rejected"),200);assertEquals("REJECTED",reject.path("status").asText());call("POST","/api/v2/orders/"+id+"/review",admin,Map.of("version",0,"approved",true),409);assertTrue(call("GET","/api/v2/orders/"+id+"/workflow",s.student().token(),null,200).path("ended").asBoolean());}
  @Test void adjustmentNegotiationAndTwoReworks()throws Exception{var s=scenario(true);assign(s);assertEquals("APPOINTMENT",appointment(s,2).path("stage").asText());assertEquals("appointmentStudent",call("GET","/api/v2/orders/"+s.order().path("id").asText()+"/workflow",s.student().token(),null,200).path("tasks").get(0).path("node").asText());op(s,"appointment/decision",s.student().token(),Map.of("accepted",false,"reason","Synthetic unavailable"),200);appointment(s,3);op(s,"appointment/decision",s.student().token(),Map.of("accepted",true),200);for(int round=1;round<=3;round++){op(s,"start",s.worker().token(),Map.of(),200);op(s,"result",s.worker().token(),Map.of("description","Synthetic repair round "+round),200);op(s,"acceptance",s.student().token(),round==3?Map.of("accepted",true):Map.of("accepted",false,"reason","Synthetic needs rework"),200);}var o=call("GET","/api/v2/orders/"+s.order().path("id").asText(),s.student().token(),null,200);assertEquals(3,o.path("roundNo").asInt());assertEquals(3,o.path("records").size());assertEquals("COMPLETED",o.path("status").asText());}
