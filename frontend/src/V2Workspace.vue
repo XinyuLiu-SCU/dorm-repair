@@ -1,4 +1,5 @@
 <script setup>
+import AnnouncementView from "./AnnouncementView.vue";
 import { computed, nextTick, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { session } from "./session";
@@ -273,6 +274,8 @@ onMounted(() =>
       <i /><i /><i /><i /><i /><i />
     </div>
   </header>
+  <AnnouncementView v-if="session.user?.permissions?.includes('announcement:read') && !dispatch && !workflow && (role !== 'student' || studentView === 'home')" compact />
+
   <el-alert
     v-if="error"
     :title="error"

@@ -6,6 +6,8 @@ import { modules } from "./management";
 const router = useRouter();
 const route = useRoute();
 const titles = {
+  "/announcements": "通知公告",
+  "/announcements/manage": "公告管理",
   "/workflow": "工作流控制中心",
   "/dispatch": "派单决策中心",
 
@@ -21,6 +23,7 @@ const titles = {
 const navGroups = computed(() => {
   const paths = workspacePaths();
   const groups = [
+    { title: "通知公告", paths: ["/announcements", "/announcements/manage"] },
     {
       title: "业务办理",
       paths: [

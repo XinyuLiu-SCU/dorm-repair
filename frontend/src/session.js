@@ -4,6 +4,8 @@ import { reactive } from "vue";
 
 export const session = reactive({ user: null });
 const routes = [
+  ["/announcements", ["announcement:read"]],
+  ["/announcements/manage", ["announcement:manage"]],
   ["/workflow",["legacy:admin"]],
   ["/dispatch", ["legacy:admin"]],
   ["/schedule", ["legacy:admin", "legacy:repairer"]],

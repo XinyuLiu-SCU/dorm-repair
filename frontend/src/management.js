@@ -142,6 +142,8 @@ export const enumNames = {
   ADMIN: "管理员",
 };
 export const permissionNames = {
+  "announcement:read": "查看通知公告",
+  "announcement:manage": "管理通知公告",
   "address:own": "管理自己的报修地址",
   "audit:read": "查看账号操作记录",
   "category:read": "查看报修分类与事项",

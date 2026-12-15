@@ -13,6 +13,7 @@ import WorkerView from "./WorkerView.vue";
 import AccountView from "./AccountView.vue";
 import ManagementView from "./ManagementView.vue";
 import App from "./App.vue";
+import AnnouncementView from "./AnnouncementView.vue";
 import "./showcase.css";
 import "./blue-theme.css";
 import Workspace from "./RepairWorkspace.vue";
@@ -20,6 +21,8 @@ import Workspace from "./RepairWorkspace.vue";
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
+    { path: "/announcements", component: AnnouncementView },
+    { path: "/announcements/manage", component: AnnouncementView },
     {
       path: "/workflow",
       component: V2Workspace,
