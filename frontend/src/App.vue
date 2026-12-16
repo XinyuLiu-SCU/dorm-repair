@@ -1,4 +1,5 @@
 <script setup>
+import MessageCenter from "./MessageCenter.vue";
 import { session, clearSession, workspacePaths } from "./session";
 import { useRoute, useRouter } from "vue-router";
 import { computed } from "vue";
@@ -11,6 +12,7 @@ const titles = {
 
   "/schedule": "维修日程",
   "/facilities": "设施查询",
+  "/parts": "配件档案",
   "/resources": "维修人员与排程",
   "/student": "学生服务",
   "/admin": "审核与业务控制",
@@ -27,9 +29,9 @@ const navGroups = computed(() => {
         "/student", "/repairer", "/admin", "/dispatch", "/schedule",
       ],
     },
-    { title: "流程与资源", paths: ["/workflow", "/resources", "/facilities", "/manage/my-residencies"] },
+    { title: "流程与资源", paths: ["/workflow", "/resources", "/facilities", "/parts", "/manage/my-residencies"] },
     {
-      title: "校园基础资料（低频）",
+      title: "基础信息管理",
       paths: [
         "/manage/residencies",
         "/manage/campuses",
@@ -110,6 +112,7 @@ import { live } from "./orders";
           >服务中心 <span aria-hidden="true" class="separator">/</span>
           <strong>{{ pageTitle(route.path) }}</strong></span
         >
+        <MessageCenter v-if="v2 && session.user" :key="session.user.username"/>
       </div>
       <RouterView v-slot="{ Component, route }"
         ><component :is="Component" :key="route.fullPath"

@@ -32,6 +32,7 @@ const router = createRouter({
     },
     { path: "/schedule", component: WorkerView },
     { path: "/facilities", component: FacilityView },
+    { path: "/parts", component: () => import("./PartsView.vue") },
     { path: "/resources", component: WorkerView },
     { path: "/manage/:module", component: ManagementView },
     { path: "/", redirect: live ? "/login" : "/student" },

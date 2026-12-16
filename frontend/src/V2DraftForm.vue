@@ -14,10 +14,8 @@ const categories = ref([]);
 const quickItems = ref([]);
 async function chooseQuick(item) {
   await run(async () => {
-    form.categoryId = item.categoryId;
-    items.value = await get("/catalog/select/items", {
-      params: { parentId: item.categoryId },
-    });
+    form.categoryId = rootCategoryId(item.categoryId);
+    await loadCategoryItems();
     form.itemId = item.id;
   });
 }
@@ -118,6 +116,7 @@ const form = reactive({
   phone: "",
   categoryId: "",
   itemId: "",
+  customItemName: "",
   addressId: "",
   description: "",
   timeMode: "WINDOW",
@@ -126,11 +125,21 @@ const form = reactive({
   windowEnd: "",
 });
 
-function flatten(nodes, parent = "") {
-  return nodes.flatMap((node) => {
-    const name = parent ? parent + " / " + node.name : node.name;
-    return [{ id: node.id, name }, ...flatten(node.children || [], name)];
-  });
+function categoryIds(category) {
+  return [category.id, ...(category.children || []).flatMap(categoryIds)];
+}
+
+function rootCategoryId(id) {
+  return categories.value.find(category => category.ids.includes(id))?.id || "";
+}
+
+async function loadCategoryItems() {
+  const category = categories.value.find(option => option.id === form.categoryId);
+  items.value = category
+    ? (await Promise.all(category.ids.map(parentId => get("/catalog/select/items", {
+        params: { parentId },
+      })))).flat()
+    : [];
 }
 
 async function run(job) {
@@ -150,12 +159,8 @@ function changeCategory() {
   if (facility.value) return;
   form.itemId = "";
   items.value = [];
-  return run(async () => {
-    if (form.categoryId)
-      items.value = await get("/catalog/select/items", {
-        params: { parentId: form.categoryId },
-      });
-  });
+  form.customItemName = "";
+  return run(loadCategoryItems);
 }
 
 function chooseImages(event) {
@@ -177,7 +182,9 @@ async function save() {
   await run(async () => {
     const { categoryId, itemId, addressId, timeMode, windowStart, windowEnd } =
       form;
-    const description = form.description.trim();
+    const customItemName = form.customItemName.trim();
+    if (itemId === "other" && !customItemName) throw new Error("请填写具体故障名称。");
+    const description = form.description.trim() || (itemId === "other" ? customItemName : "");
     if (!editing.value && staged.value.length) {
       for (const image of staged.value) {
         const state = await get("/images/" + image.id);
@@ -194,7 +201,11 @@ async function save() {
       throw new Error("每个修订已有图片与新增图片合计最多6张。");
     const payload = {
       ...(description ? { description } : {}),
-      ...(itemId === "other" ? { needsClassification: true } : categoryId ? { categoryId } : {}),
+      ...(itemId === "other" ? {
+        needsClassification: true,
+        customItemName,
+        ...(!facility.value && categoryId ? { categoryId } : {}),
+      } : {}),
       ...(itemId && itemId !== "other" ? { itemId } : {}),
       ...(facility.value
         ? {
@@ -259,6 +270,7 @@ async function submit() {
     Object.assign(form, {
       categoryId: "",
       itemId: "",
+      customItemName: "",
       addressId: "",
       description: "",
       timeMode: "WINDOW",
@@ -298,7 +310,11 @@ onMounted(() =>
       get("/catalog/tree"),
       session.user?.permissions?.includes("address:own") && refreshAddresses(),
     ]);
-    categories.value = flatten(tree);
+    categories.value = tree.map(category => ({
+      id: category.id,
+      name: category.name.split(/[／/]/)[0].trim(),
+      ids: categoryIds(category),
+    }));
     quickItems.value = await get("/catalog/select/items", {
       params: { quick: true },
     });
@@ -347,15 +363,12 @@ async function restore(row) {
     };
 
     saved.value = null;
-    form.categoryId = r.categoryId || "";
-    items.value = form.categoryId
-      ? await get("/catalog/select/items", {
-          params: { parentId: form.categoryId },
-        })
-      : [];
+    form.categoryId = rootCategoryId(r.categoryId);
     if (facility.value) items.value = facility.value.items || [];
+    else await loadCategoryItems();
     Object.assign(form, {
       itemId: r.itemSnapshot?.needsClassification ? "other" : r.itemId || "",
+      customItemName: r.itemSnapshot?.customItemName || "",
       addressId: r.sourceAddressId || "",
       description: r.description || "",
       timeMode: r.timeMode || "ANY",
@@ -466,38 +479,19 @@ async function abandon(row) {
     >
       <h3>1. 选择故障与维修地点</h3>
       <div class="fields">
-        <el-checkbox :model-value="form.itemId==='other'" @change="form.itemId=$event ? 'other' : ''">其他／不确定是哪类故障</el-checkbox>
-      <p v-if="form.itemId==='other'">描述故障并提交，管理员归类后安排维修。</p>
-      <el-form-item v-if="!facility && form.itemId!=='other'" label="故障分类">
-          <el-select
-            v-model="form.categoryId"
-            filterable
-            @change="changeCategory"
-            ><el-option
-              v-for="option in categories"
-              :key="option.id"
-              :label="option.name"
-              :value="option.id"
-          /></el-select>
+        <el-form-item v-if="!facility" label="故障分类">
+          <el-select v-model="form.categoryId" filterable @change="changeCategory">
+            <el-option v-for="option in categories" :key="option.id" :label="option.name" :value="option.id" />
+          </el-select>
         </el-form-item>
-        <el-form-item v-if="form.itemId!=='other'" label="故障项目">
-          <el-select
-            v-model="form.itemId"
-            @change="
-              (value) => {
-                if (facility)
-                  form.categoryId =
-                    items.find((item) => item.id === value)?.categoryId || '';
-              }
-            "
-            :disabled="!form.categoryId && !facility"
-            filterable
-            ><el-option
-              v-for="option in items"
-              :key="option.id"
-              :label="option.name"
-              :value="option.id"
-          /></el-select>
+        <el-form-item label="故障项目">
+          <el-select v-model="form.itemId" :disabled="!form.categoryId && !facility" filterable>
+            <el-option v-for="option in items" :key="option.id" :label="option.name" :value="option.id" />
+            <el-option label="其他" value="other" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="form.itemId === 'other'" label="具体故障名称" required>
+          <el-input v-model="form.customItemName" maxlength="100" placeholder="例如：床边护栏松动" />
         </el-form-item>
         <el-form-item v-if="!facility" label="我的地址">
           <el-select

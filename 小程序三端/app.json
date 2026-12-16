@@ -1,0 +1,14 @@
+{
+  "pages": [
+    "pages/home/home",
+    "pages/admin/home",
+    "pages/worker/home"
+  ],
+  "window": {
+    "navigationBarTitleText": "宿舍报修服务",
+    "navigationBarBackgroundColor": "#e9f1f8",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#e9f1f8"
+  },
+  "style": "v2"
+}

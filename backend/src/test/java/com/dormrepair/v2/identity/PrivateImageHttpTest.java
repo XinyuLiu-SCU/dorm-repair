@@ -37,7 +37,7 @@ class PrivateImageHttpTest {
  private static final AtomicInteger PORT=new AtomicInteger();
  private static final String SECRET=random();
  private static String random(){byte[] b=new byte[32];new java.security.SecureRandom().nextBytes(b);return Base64.getEncoder().encodeToString(b);}
- @DynamicPropertySource static void env(DynamicPropertyRegistry r){r.add("spring.datasource.url",()->"jdbc:postgresql://127.0.0.1:5432/dorm_repair_v2_test_images");r.add("V2_DB_USER",()->System.getenv().getOrDefault("V2_DB_USER","sota"));r.add("V2_DB_PASSWORD",()->System.getenv().getOrDefault("V2_DB_PASSWORD",""));r.add("V2_JWT_SECRET",()->SECRET);}
+ @DynamicPropertySource static void env(DynamicPropertyRegistry r){r.add("spring.datasource.url",()->"jdbc:postgresql://127.0.0.1:5432/dorm_repair_v2_test_images");r.add("V2_DB_USER",()->System.getenv().getOrDefault("V2_DB_USER","postgres"));r.add("V2_DB_PASSWORD",()->System.getenv().getOrDefault("V2_DB_PASSWORD",""));r.add("V2_JWT_SECRET",()->SECRET);}
  @LocalServerPort int port;
  @MockitoSpyBean JdbcTemplate jdbc;
  @Autowired javax.sql.DataSource dataSource;

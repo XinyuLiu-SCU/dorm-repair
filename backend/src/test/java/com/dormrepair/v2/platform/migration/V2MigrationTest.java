@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @EnabledIfSystemProperty(named="flowable.v2A",matches="true")
 class V2MigrationTest {
- private DataSource ds(String suffix){return new DriverManagerDataSource("jdbc:postgresql://127.0.0.1:5432/dorm_repair_v2_test_"+suffix,System.getenv().getOrDefault("V2_DB_USER","sota"),System.getenv().getOrDefault("V2_DB_PASSWORD",""));}
+ private DataSource ds(String suffix){return new DriverManagerDataSource("jdbc:postgresql://127.0.0.1:5432/dorm_repair_v2_test_"+suffix,System.getenv().getOrDefault("V2_DB_USER","postgres"),System.getenv().getOrDefault("V2_DB_PASSWORD",""));}
  private JdbcTemplate jdbc(DataSource ds){return new JdbcTemplate(ds);}
  private Flyway flyway(DataSource ds,String... extra){
   var locations=new ArrayList<String>();locations.add("classpath:db/v2/business");locations.addAll(List.of(extra));

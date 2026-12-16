@@ -39,7 +39,7 @@ export const modules = [
     ["buildings", "宿舍楼", "space", ["code", "name", "campusId"]],
     ["floors", "楼层", "space", ["name", "buildingId", "floorNo"]],
     ["rooms", "房间", "space", ["name", "floorId", "roomNo", "kind"]],
-    ["categories", "报修分类", "category", ["code", "name", "parentId"]],
+    ["categories", "报修分类", "category", ["code", "name"]],
     [
       "items",
       "具体报修事项",
@@ -123,7 +123,7 @@ export const moduleDescriptions = {
   buildings: "维护宿舍楼及其所属校区，楼层和设施会使用这些信息。",
   floors: "维护宿舍楼中的楼层，房间归属于楼层。",
   rooms: "维护房间及其用途，私人宿舍的报修还需有效入住信息。",
-  categories: "将报修事项分组，例如水电、家具，供学生查找具体故障。",
+  categories: "固定八类，可调整排序和启用状态。具体故障请在报修项目中维护。",
   items: "维护学生实际选择的报修事项，以及预计维修时间和快捷报修标记。",
   "facility-types": "维护水龙头、空调等设施种类，并关联每种设施可报修的事项。",
   facilities: "登记具体设施的名称、资产编号、位置和状态，并生成设施二维码。",

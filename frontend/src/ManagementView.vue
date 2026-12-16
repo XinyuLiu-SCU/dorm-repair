@@ -296,7 +296,7 @@ async function showQr(row) {
       <el-button :loading="busy" @click="run(load)">刷新</el-button>
       <el-button
         v-if="
-          !module.readonly &&
+          !module.readonly && module.key !== 'categories' &&
           (module.key !== 'users' || permissions.includes('role:manage'))
         "
         type="primary"

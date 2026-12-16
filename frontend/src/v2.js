@@ -69,6 +69,12 @@ export const actions = {
       field: "reason",
     },
   ],
+  DECLINE_NOTIFIED_APPOINTMENT: [{
+    label: "这个时间不方便",
+    path: "appointment/decision",
+    values: { accepted: false },
+  }],
+  REMIND_APPOINTMENT: [{ label: "提醒学生确认", path: "appointment/remind" }],
   START_REPAIR: [{ label: "开始维修", path: "start" }],
   SUBMIT_RESULT: [
     { label: "提交维修结果", path: "result", field: "description" },

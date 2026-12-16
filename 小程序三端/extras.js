@@ -1,0 +1,55 @@
+const clean=s=>String(s||'').trim();
+function confirm(title,content){return new Promise(ok=>wx.showModal({title,content,success:r=>ok(r.confirm),fail:()=>ok(false)}))}
+module.exports={
+ async listAll(path){let rows=[];for(let page=0;page<100;page++){const r=await this.api(path+(path.includes('?')?'&':'?')+'size=100&page='+page);rows=rows.concat(r.items);if(!r.items.length||rows.length>=r.total)return rows}throw new Error('资料过多，请使用网页筛选')},
+ async loadAccount(){const p=await this.api('/profile');let addresses=[];if(getApp().globalData.role==='student'){const rows=await this.listAll('/addresses');addresses=await Promise.all(rows.map(a=>this.api('/addresses/'+a.id)));addresses=addresses.map(a=>({...a,label:this.loc(a)}));}
+ this.setData({accountForm:{...p,oldPassword:'',newPassword:''},addressRows:addresses})},
+ accountField(e){this.setData({['accountForm.'+e.currentTarget.dataset.key]:e.detail.value})},
+ saveProfile(){return this.run(async()=>{const f=this.data.accountForm;if(!clean(f.realName))throw new Error('请填写姓名');if(!await confirm('保存个人资料','姓名和联系方式将同步到网页端。'))return;await this.api('/profile',{version:f.version,realName:clean(f.realName),phone:clean(f.phone)},'PATCH');this.setData({name:clean(f.realName)});await this.loadAccount();wx.showToast({title:'已保存'})})},
+ changePassword(){return this.run(async()=>{const f=this.data.accountForm;if(!f.oldPassword||!f.newPassword)throw new Error('请填写原密码和新密码');if(Array.from(f.newPassword).length<12||encodeURIComponent(f.newPassword).replace(/%[A-F\d]{2}/gi,'x').length>72)throw new Error('新密码至少12个字符，UTF-8编码最多72字节');if(!await confirm('修改密码','修改后需要重新登录。'))return;await this.api('/profile/password',{version:f.version,oldPassword:f.oldPassword,newPassword:f.newPassword});this.logout()})},
+ editAddress(e){return this.run(async()=>{
+ const id=e.currentTarget.dataset.id;const a=id?await this.api('/addresses/'+id):{};
+ const campuses=await this.api('/catalog/select/campuses');
+ this.setData({addressEditor:{...a,contactName:a.contactName||this.data.name,phone:a.phone||'',locationText:a.locationText||'',campusIndex:0,buildingIndex:0,floorIndex:0,roomIndex:0,campuses,campusNames:campuses.map(x=>x.name),buildings:[],floors:[],rooms:[]}});
+ if(id){const index=campuses.findIndex(c=>c.id===a.location.campusId);this.setData({'addressEditor.campusIndex':Math.max(0,index)})}
+ await this.addressCascade('campus',a);
+ })},
+ addressField(e){this.setData({['addressEditor.'+e.currentTarget.dataset.key]:e.detail.value})},
+ addressPick(e){return this.run(async()=>{const level=e.currentTarget.dataset.level;this.setData({['addressEditor.'+level+'Index']:Number(e.detail.value)});if(level!=='room')await this.addressCascade(level,{})})},
+ async addressCascade(level,selected){
+ let f=this.data.addressEditor;
+ if(level==='campus'){const c=f.campuses[f.campusIndex];const rows=c?await this.api('/catalog/select/buildings?parentId='+c.id):[];this.setData({'addressEditor.buildings':rows,'addressEditor.buildingNames':rows.map(x=>x.name),'addressEditor.buildingIndex':Math.max(0,rows.findIndex(x=>x.id===(selected.location||{}).buildingId))});}
+ f=this.data.addressEditor;
+ if(level==='campus'||level==='building'){const b=f.buildings[f.buildingIndex];const rows=b?await this.api('/catalog/select/floors?parentId='+b.id):[];this.setData({'addressEditor.floors':rows,'addressEditor.floorNames':rows.map(x=>x.name),'addressEditor.floorIndex':Math.max(0,rows.findIndex(x=>x.id===(selected.location||{}).floorId))});}
+ f=this.data.addressEditor;
+ const floor=f.floors[f.floorIndex];const rows=floor?await this.api('/catalog/select/rooms?parentId='+floor.id):[];
+ this.setData({'addressEditor.rooms':rows,'addressEditor.roomNames':rows.map(x=>x.roomNo||x.name),'addressEditor.roomIndex':Math.max(0,rows.findIndex(x=>x.id===selected.roomId))})
+ },
+ cancelAddress(){this.setData({addressEditor:null})},
+ saveAddress(){return this.run(async()=>{const f=this.data.addressEditor,room=f.rooms[f.roomIndex];if(!room||!clean(f.contactName)||!clean(f.phone))throw new Error('请补全房间及联系方式');if(!await confirm('保存报修地址','仅在你有住宿或设施权限的范围内使用。'))return;await this.api('/addresses'+(f.id?'/'+f.id:''),{...(f.id?{version:f.version}:{}),roomId:room.id,contactName:clean(f.contactName),phone:clean(f.phone),locationText:clean(f.locationText)},f.id?'PATCH':'POST');this.setData({addressEditor:null});await this.loadAccount();if(this.loadHome&&getApp().globalData.role==='student')await this.loadHome()})},
+ addressAction(e){return this.run(async()=>{const a=this.data.addressRows.find(a=>a.id===e.currentTarget.dataset.id),action=e.currentTarget.dataset.action;if(!await confirm(action==='default'?'设为默认':'停用地址',a.label))return;await this.api('/addresses/'+a.id+'/'+action,{version:a.version});await this.loadAccount();await this.loadHome()})},
+ editDraft(e){return this.run(async()=>{const d=await this.api('/drafts/'+e.currentTarget.dataset.id),r=d.revision;if(d.state!=='EDITABLE')throw new Error('这份资料已提交或停用');await this.loadHome();this.setData({view:'report',savedReport:{id:d.id,version:d.version},savedImageIds:r.imageIds||[],photos:[],uploadedPhotos:{},facility:r.facilityId?await this.api('/facilities/'+r.facilityId):null,description:r.description||'',contact:r.addressSnapshot&&r.addressSnapshot.contactName||this.data.name,phone:r.addressSnapshot&&r.addressSnapshot.phone||'',other:r.itemSnapshot&&r.itemSnapshot.customItemName||'',visitDate:r.windowStart?this.time(r.windowStart).slice(0,10).replaceAll('/','-'):'',visitStart:r.windowStart?this.time(r.windowStart).slice(-5):'',visitEnd:r.windowEnd?this.time(r.windowEnd).slice(-5):''});
+ if(r.facilityId){const f=this.data.facility;this.setData({items:f.items.map(i=>i.name).concat(['其他']),itemRecords:f.items,location:this.loc(f),item:Math.max(0,f.items.findIndex(i=>i.id===r.itemId))})}else{const all=(await Promise.all(this.data.categories.map(c=>this.api('/catalog/select/items?parentId='+c.id)))).flat();const c=this.data.categories.findIndex(c=>c.id===r.categoryId||all.some(i=>i.id===r.itemId&&i.categoryId===c.id));await this.loadItems(Math.max(0,c));this.setData({item:Math.max(0,this.data.itemRecords.findIndex(i=>i.id===r.itemId)),addressIndex:Math.max(0,this.data.addresses.findIndex(a=>a.id===r.sourceAddressId))});}
+ if(!r.itemId)this.setData({item:this.data.items.length-1});
+ })},
+ abandonDraft(e){return this.run(async()=>{const d=await this.api('/drafts/'+e.currentTarget.dataset.id);if(!await confirm('放弃草稿','此草稿将停止使用。'))return;await this.api('/drafts/'+d.id+'/abandon',{version:d.version});const r=await this.api('/drafts?size=100');this.setData({drafts:r.items.map(x=>({...x,timeLabel:this.time(x.createdAt)}))})})},
+ previewPhoto(e){wx.previewImage({current:e.currentTarget.dataset.src,urls:this.data.photos})},
+ removePhoto(e){this.setData({photos:this.data.photos.filter((_,i)=>i!==Number(e.currentTarget.dataset.index))})},
+ facilityQR(e){return this.run(async()=>{const id=e.currentTarget.dataset.id;const file=await new Promise((ok,no)=>wx.downloadFile({url:require('./config').base+'/catalog/admin/facilities/'+id+'/qr.png',header:{Authorization:'Bearer '+this.token},success:r=>r.statusCode===200?ok(r.tempFilePath):no(new Error('无法读取设施二维码')),fail:no}));wx.previewImage({current:file,urls:[file]})})},
+ viewPhoto(e){wx.previewImage({current:e.currentTarget.dataset.src,urls:this.data.imageFiles||[]})},
+ async orderPhotos(id,images){const files=[];for(const i of images){try{const file=await new Promise((ok,no)=>wx.downloadFile({url:require('./config').base+'/orders/'+id+'/images/'+i.id+'/content',header:{Authorization:'Bearer '+this.token},success:r=>r.statusCode===200?ok(r.tempFilePath):no(new Error('图片下载失败')),fail:no}));files.push(file)}catch(e){this.setData({imageError:'部分报修图片暂时无法加载'})}}this.setData({imageFiles:files})},
+ openAnnouncements(){return this.run(async()=>{const r=await this.api('/messages?kind=manage');this.setData({view:'announcementManage',announcementRows:r.items.map(a=>({...a,timeLabel:this.time(a.sentAt)})),noticeEditor:null})})},
+ newNotice(){this.setData({noticeEditor:{title:'',body:'',pinned:false,date:'',time:''}})},
+ noticeField(e){this.setData({['noticeEditor.'+e.currentTarget.dataset.key]:e.detail.value})},
+ noticeSwitch(e){this.setData({'noticeEditor.pinned':e.detail.value})},
+ publishNotice(){return this.run(async()=>{const f=this.data.noticeEditor;if(!clean(f.title)||!clean(f.body))throw new Error('请填写标题和正文');let b={title:clean(f.title),body:clean(f.body),pinned:!!f.pinned};if(f.date){if(!f.time)throw new Error('请选择到期时间');const d=new Date(f.date+'T'+f.time+':00+08:00');if(!(d>new Date()))throw new Error('有效期必须在未来');b.expiresAt=d.toISOString()}if(!await confirm('发布校园公告','三个角色均可查看此公告。'))return;await this.api('/announcements',b);this.setData({noticeEditor:null});const r=await this.api('/messages?kind=manage');this.setData({announcementRows:r.items.map(a=>({...a,timeLabel:this.time(a.sentAt)}))})})},
+ changeNotice(e){return this.run(async()=>{if(!await confirm('更新公告','确认'+(e.currentTarget.dataset.action==='withdraw'?'撤下':'调整置顶状态')+'？'))return;await this.api('/announcements/'+e.currentTarget.dataset.id,{action:e.currentTarget.dataset.action});const r=await this.api('/messages?kind=manage');this.setData({announcementRows:r.items.map(a=>({...a,timeLabel:this.time(a.sentAt)}))})})},
+ readAll(){return this.run(async()=>{if(!await confirm('全部已读','将当前账号业务通知和校园公告标为已读。'))return;await this.api('/messages/read',{all:true});await this.refreshUnread();wx.showToast({title:'已标记'})})},
+ editPart(e){return this.run(async()=>{const catalog=await this.api('/parts');const p=(this.data.parts||[]).find(p=>p.id===e.currentTarget.dataset.id)||{};this.setData({partEditor:{...p,name:p.name||'',spec:p.spec||'',unit:p.unit||'',applicable:p.applicable||'',enabled:p.enabled!==false,typeIds:p.typeIds||[],typeRows:catalog.types.map(t=>({...t,checked:(p.typeIds||[]).includes(t.id)}))}})})},
+ partTypes(e){this.setData({'partEditor.typeIds':e.detail.value})},
+ partField(e){this.setData({['partEditor.'+e.currentTarget.dataset.key]:e.detail.value})},
+ cancelPart(){this.setData({partEditor:null})},
+ savePart(){return this.run(async()=>{const f=this.data.partEditor;if(!clean(f.name)||!clean(f.unit))throw new Error('请填写名称和单位');if(!await confirm('保存配件档案','修改将同步到所有工作台。'))return;await this.api('/parts',{...(f.id?{id:f.id,version:f.version}:{}),name:clean(f.name),spec:clean(f.spec),unit:clean(f.unit),typeIds:f.typeIds||[],enabled:f.enabled},'POST');this.setData({partEditor:null});await this.reloadParts()})},
+ async reloadParts(){const p=await this.api('/parts');this.setData({parts:p.parts.map(r=>({...r,used:Object.entries(r.usedTotals||{}).map(([u,n])=>n+' '+u).join('、')||'0',pending:Object.entries(r.pendingTotals||{}).map(([u,n])=>n+' '+u).join('、')||'0'}))})},
+ togglePart(e){return this.run(async()=>{const p=this.data.parts.find(p=>p.id===e.currentTarget.dataset.id);if(!await confirm(p.enabled?'停用配件':'启用配件',p.name))return;await this.api('/parts',{id:p.id,version:p.version,name:p.name,spec:p.spec,unit:p.unit,typeIds:p.typeIds||[],enabled:!p.enabled},'POST');await this.reloadParts()})}
+};

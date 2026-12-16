@@ -14,9 +14,14 @@ const eventNames = {
   REVIEWED: "管理员审核",
   ASSIGNED: "分配维修人员",
   APPOINTMENT_PROPOSED: "提出维修预约",
+  APPOINTMENT_AUTO_SCHEDULED: "按学生所选时段安排维修",
+  APPOINTMENT_NOTIFIED: "已更新上门时间",
+  APPOINTMENT_REMINDER: "提醒学生确认",
+  APPOINTMENT_EXPIRED: "改期确认超时",
   APPOINTMENT_DECIDED: "确认或调整预约",
   REPAIR_STARTED: "开始维修",
   RESULT_SUBMITTED: "提交维修结果",
+  MATERIAL_SUPPLEMENTED: "补充缺件明细",
   EXCEPTION_REPORTED: "报告维修异常",
   EXCEPTION_HANDLED: "处理维修异常",
   EVALUATED: "提交维修评价",
@@ -28,6 +33,7 @@ const statusNames = {
   CONFIRMED: "预约已确认",
   DECLINED: "预约已拒绝",
   CANCELED: "预约已取消",
+  EXPIRED: "确认超时 · 待重新安排",
 };
 const materialLinks = ref({});
 const materialScanPage = ref(0),
@@ -150,6 +156,7 @@ onBeforeUnmount(() => {
           class="history-entry"
         >
           <strong>{{
+            (row.notificationOnly && row.status === "CONFIRMED" ? "已通知改期" : null) ||
             row.description ||
             eventNames[row.action] ||
             row.action ||
@@ -159,10 +166,17 @@ onBeforeUnmount(() => {
             row.status ||
             "工单记录"
           }}</strong>
-          <p>{{ row.reason || row.note || "" }}</p>
-          <template v-if="tab==='records'"><p>维修记录 {{row.id}}<span v-if="materialLinks[row.id]"> · 第{{materialLinks[row.id].round}}轮</span></p><ul v-if="materialLinks[row.id]?.materials?.length"><li v-for="(material,index) in materialLinks[row.id].materials" :key="index">{{material.name}} × {{material.quantity}}</li></ul><p v-else>{{materialLinks[row.id]?'本轮未登记材料':'本轮材料关联尚未载入，请继续读取事件记录。'}}</p></template>
+          <p v-if="row.reason || row.note">{{ row.reason || row.note }}</p>
+          <template v-if="tab === 'appointments'">
+            <p v-if="row.proposerName">提出人 {{ row.proposerName }} · {{ new Date(row.createdAt).toLocaleString("zh-CN") }}</p>
+            <p v-if="row.previousStartAt">原时段 {{ new Date(row.previousStartAt).toLocaleString("zh-CN") }} 至 {{ new Date(row.previousEndAt).toLocaleString("zh-CN") }}</p>
+            <p v-if="row.deciderName">处理人 {{ row.deciderName }}<span v-if="row.decidedAt"> · {{ new Date(row.decidedAt).toLocaleString("zh-CN") }}</span></p>
+            <p v-if="row.decisionReason">{{ row.decisionReason }}</p>
+            <p v-if="row.status === 'PROPOSED' && row.confirmBy">确认截止 {{ new Date(row.confirmBy).toLocaleString("zh-CN") }}</p>
+          </template>
+          <template v-if="tab==='records'"><p>维修记录 {{row.id}}<span v-if="materialLinks[row.id]"> · 第{{materialLinks[row.id].round}}轮</span></p><ul v-if="materialLinks[row.id]?.materials?.length"><li v-for="(material,index) in materialLinks[row.id].materials" :key="index">{{material.name}} {{material.spec}} × {{material.quantity}}{{material.unit}}</li></ul><p v-else>{{materialLinks[row.id]?'本轮未登记材料':'本轮材料关联尚未载入，请继续读取事件记录。'}}</p></template>
           <p v-if="row.details?.round">第 {{row.details.round}} 轮 · 维修记录 {{row.details.recordId || '—'}}</p>
-          <ul v-if="row.details?.materials?.length"><li v-for="(material,index) in row.details.materials" :key="index">{{material.name}} × {{material.quantity}}</li></ul>
+          <ul v-if="row.details?.materials?.length"><li v-for="(material,index) in row.details.materials" :key="index">{{material.name}} {{material.spec}} × {{material.quantity}}{{material.unit}}</li></ul>
           <p>
             {{
               row.startAt

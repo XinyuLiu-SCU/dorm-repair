@@ -1,10 +1,12 @@
 <script setup>
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { session } from "./session";
 import { allItems, actions, explain, get, orderPath, post, stageNames } from "./v2";
 import RecommendationChart from "./RecommendationChart.vue";
 import V2DraftForm from "./V2DraftForm.vue";
+import PartPicker from "./PartPicker.vue";
+const parts = ref([]);
 import OrderHistory from "./OrderHistory.vue";
 import V2Workflow from "./V2Workflow.vue";
 
@@ -23,6 +25,9 @@ const action = ref(null);
 const classificationItems = ref([]);
 const fields = ref({});
 const recommendations = ref(null);
+const missingMaterialReport = computed(() =>
+  action.value?.field === "exception" && fields.value.type === "MISSING_MATERIAL",
+);
 const error = ref("");
 const busy = ref(false);
 const showWorkflow = ref(false);
@@ -66,7 +71,9 @@ const canList = computed(() =>
   ),
 );
 const allowed = computed(() =>
-  (detail.value?.allowedActions || []).flatMap((code) => actions[code] || []),
+  (detail.value?.allowedActions || [])
+    .filter((code) => code !== "REMIND_APPOINTMENT" || !detail.value.appointments?.[0]?.remindedAt)
+    .flatMap((code) => actions[code] || []),
 );
 const title = computed(() =>
   props.workflow
@@ -84,14 +91,47 @@ const reportDateFormat = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai",
   year: "numeric",
   month: "2-digit",
-  day: "2-digit",
+  day: "2-digit", hour:"2-digit", minute:"2-digit", hourCycle:"h23",
 });
 const reportDate = (value) => value ? reportDateFormat.format(new Date(value)) : "—";
-const time = (value) => (value ? new Date(value).toLocaleString("zh-CN") : "—");
+const time = reportDate;
+const range = ref([]);
+const oldest = ref(false);
+const statsRange = ref([]);
+const now = ref(Date.now());
+const timer = setInterval(() => now.value = Date.now(), 30000);
+onUnmounted(() => clearInterval(timer));
+const dateParams = dates => dates?.length === 2 ? {fromDate:dates[0],toDate:dates[1]} : {};
+const dayKey = stamp => new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Shanghai"}).format(stamp);
+const loadStats = async () => statistics.value = await get("/statistics",{params:dateParams(statsRange.value)});
+function recent(days){
+  statsRange.value=days ? [dayKey(Date.now()-(days-1)*86400000),dayKey(Date.now())] : [];
+  return run(loadStats);
+}
+function duration(seconds){
+  if(seconds==null || !Number.isFinite(Number(seconds)) || seconds<0) return "—";
+  if(seconds<60) return "不足1分钟";
+  const minutes=Math.floor(seconds/60), hours=Math.floor(minutes/60);
+  if(hours>=24) return Math.floor(hours/24)+"天"+(hours%24?hours%24+"小时":"");
+  return (hours?hours+"小时":"")+(minutes%60?minutes%60+"分钟":"");
+}
+const metricTime = seconds => seconds!=null && seconds<60 ? (seconds<1?"不足1秒":Math.floor(seconds)+"秒") : duration(seconds);
+const waiting = row => ["COMPLETED","REJECTED"].includes(row.stage) ? "" :
+  duration((now.value-Date.parse(row.stageSince || row.createdAt))/1000);
+function visit(row){
+  if(!row.visitAt) return "";
+  const diff=(Date.parse(row.visitAt)-now.value)/1000;
+  const today=dayKey(Date.parse(row.visitAt))===dayKey(now.value);
+  return (today?"今天 "+time(row.visitAt).slice(-5):time(row.visitAt))+" · "+(diff>0?"距上门"+duration(diff):"已到上门时间");
+}
+const visitSlot = computed(()=>detail.value?.appointments?.[0]);
+const slot = (a,b) => a && b ? time(a)+" 至 "+(dayKey(Date.parse(a))===dayKey(Date.parse(b))?time(b).slice(-5):time(b)) : "—";
+
 
 async function load() {
   const result = await get(taskView.value ? "/workflow/tasks" : "/orders", {
     params: {
+      ...dateParams(range.value), oldest:oldest.value,
       page: page.value,
       size,
       ...(stage.value && !taskView.value ? { stage: stage.value } : {}),
@@ -119,6 +159,14 @@ function resetPage() {
   return run(load);
 }
 
+async function refreshWorkspace() {
+  await run(async () => {
+    await load();
+    if(statistics.value) await loadStats();
+    if (detail.value) detail.value = await get(orderPath(detail.value.id));
+  });
+}
+
 async function select(row) {
   await run(async () => {
     detail.value = await get(orderPath(row.orderId ?? row.id));
@@ -142,7 +190,17 @@ async function prepare(next) {
       next.field === "repairerId"
         ? await get(orderPath(detail.value.id) + "/recommendations")
         : null;
-    fields.value = { stars: 5, type: "UNABLE_ENTRY", materials: [] };
+    fields.value = { stars: 5, type: "UNABLE_ENTRY", materials: [], needsStudentPresence: false };
+    if (["description","exception"].includes(next.field)) {
+      parts.value = (await get("/parts")).parts;
+      fields.value.material = { quantity: 1 };
+      fields.value.materials = (detail.value.requestedMaterials || []).map(m => {
+        if (!m.partId || parts.value.some(p => p.enabled && p.id === m.partId && p.version === m.version)) return {...m};
+        return {name:m.name, spec:m.spec, unit:m.unit, quantity:m.quantity};
+      });
+    }
+    if (next.values?.decision === "RESUME" && detail.value.exceptionReport?.type === "MISSING_MATERIAL")
+      fields.value.reason = "材料已备齐，恢复维修";
     classificationItems.value = next.path === "review" && next.values?.approved && detail.value.snapshot?.itemSnapshot?.needsClassification ? await (detail.value.snapshot.facilityId ? get("/catalog/admin/facilities/"+detail.value.snapshot.facilityId).then(f=>get("/catalog/admin/facility-types/"+f.facilityTypeId)).then(t=>t.items) : allItems("/catalog/admin/items")) : [];
     action.value = next;
   });
@@ -163,11 +221,16 @@ async function submitAction() {
         throw new Error("请选择正确的起止时间。");
       data.startAt = new Date(f.startAt).toISOString();
       data.endAt = new Date(f.endAt).toISOString();
-      if(current.stage==='START' && !f.reason?.trim()) throw new Error("请说明改期原因，方便学生确认。");
+      data.needsStudentPresence = f.needsStudentPresence;
+      if(current.stage==='START' && !f.reason?.trim()) throw new Error("请说明改期原因，方便学生了解变更。");
       if(f.reason?.trim()) data.reason=f.reason.trim();
     } else if (next.field === "exception") {
-      if (!f.reason?.trim()) throw new Error("请输入异常原因。");
-      Object.assign(data, { type: f.type, reason: f.reason.trim() });
+      if (missingMaterialReport.value) {
+        if (!f.material.name?.trim() || !f.material.quantity) throw new Error("请选择或填写配件，并确认数量。");
+        data.material = f.material;
+      } else if (!f.reason?.trim()) throw new Error("请输入异常原因。");
+      data.type = f.type;
+      if (f.reason?.trim()) data.reason = f.reason.trim();
     } else if (next.field === "stars") {
       Object.assign(data, {
         stars: f.stars,
@@ -179,6 +242,7 @@ async function submitAction() {
     }
     if (next.field === "description") {
       data.materials = (f.materials || []).map((m) => ({
+        ...m,
         name: m.name?.trim(),
         quantity: Number(m.quantity),
       }));
@@ -200,7 +264,7 @@ async function submitAction() {
       action.value = null;
       await load();
       if (props.role === "admin" && !props.dispatch && !props.workflow)
-        statistics.value = await get("/statistics");
+        await loadStats();
     } catch (failure) {
       if (failure.response?.status === 409) {
         action.value = null;
@@ -217,7 +281,7 @@ onMounted(() =>
     if (props.role === "account" || !canList.value) return;
     await load();
     if (props.role === "admin" && !props.dispatch && !props.workflow)
-      statistics.value = await get("/statistics");
+      await loadStats();
     if (route.query.order) {
       detail.value = await get(orderPath(String(route.query.order)));
       await nextTick();
@@ -291,6 +355,11 @@ onMounted(() =>
   </section>
   <template v-else-if="canList">
     <section v-if="statistics" class="panel" aria-labelledby="stage-distribution-title">
+      <div class="date-controls">
+        <strong>按报修时间统计</strong>
+        <el-button v-for="days in [0,7,30]" :key="days" :disabled="busy" @click="recent(days)">{{days?'近'+days+'天':'全部'}}</el-button>
+        <el-date-picker v-model="statsRange" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" :disabled="busy" @change="run(loadStats)"/>
+      </div>
       <h2 id="stage-distribution-title">工单阶段分布</h2>
       <div v-if="stageCount" class="stage-distribution">
         <div class="stage-ring" :style="{ background: stageGradient }" aria-hidden="true">
@@ -320,6 +389,12 @@ onMounted(() =>
           }}</strong>
         </div>
       </div>
+      <div class="time-metrics">
+        <div v-for="(label,key) in {response:'平均响应时长',dispatch:'平均派单时长',repair:'平均每轮维修时长',cycle:'平均处理周期'}" :key="key">
+          {{label}}<strong>{{metricTime(statistics.timings?.[key])}}</strong>
+        </div>
+      </div>
+      <small>响应计至首次审核，派单从审核计至首次分配，维修从开工计至提交结果（含等待），处理周期从报修计至验收。仅统计有完整时间记录的样本。</small>
     </section>
     <div v-if="role==='student'" class="service-sections" aria-label="学生报修服务">
       <el-button :type="studentView==='home'?'primary':''" @click="$router.push('/student')">服务首页</el-button>
@@ -375,15 +450,20 @@ onMounted(() =>
           />
         </el-select>
         <el-input v-model="keyword" placeholder="筛选本页：编号、报修事项、阶段" clearable style="max-width:280px"/>
-        <el-button :loading="busy" @click="run(load)">刷新</el-button>
+        <el-button :loading="busy" @click="refreshWorkspace">刷新</el-button>
+      </div>
+      <div class="date-controls">
+        <strong>报修时间</strong>
+        <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" :disabled="busy" @change="resetPage"/>
+        <el-button :disabled="busy" @click="oldest=!oldest;resetPage()">{{oldest?'↑ 最早优先':'↓ 最新优先'}}</el-button>
       </div>
       <div v-if="board" class="order-board">
         <section v-for="(name, code) in (role==='repairer' ? Object.fromEntries(Object.entries(stageNames).filter(([code])=>rows.some(row=>row.stage===code))) : stageNames)" :key="code">
-          <h3>{{ name }}</h3>
+          <h3><span class="order-board-status" :style="{ color: stageColors[code] }" aria-hidden="true"></span>{{ name }}</h3>
           <button
             v-for="row in filteredRows.filter((item) => item.stage === code)"
             :key="row.orderId ?? row.id"
-            class="order-card"
+            class="order-card" :disabled="busy"
             @click="select(row)"
           >
             <small>#{{ row.orderId ?? row.id }}</small
@@ -400,23 +480,11 @@ onMounted(() =>
                 .filter(Boolean)
                 .join(" / ")
             }}</span>
-            <span>报修日期 {{ reportDate(row.createdAt) }}</span>
-+            <span v-if="row.roundNo != null">第 {{ row.roundNo }} 轮维修</span>
-            <span
-              v-if="
-                row.appointments?.some(
-                  (appointment) => appointment.status === 'CONFIRMED',
-                )
-              "
-              >预约
-              {{
-                time(
-                  row.appointments
-                    .filter((appointment) => appointment.status === "CONFIRMED")
-                    .slice(-1)[0].startAt,
-                )
-              }}</span
-            >
+            <span v-if="row.exceptionNote">{{ row.exceptionNote }}</span>
+            <span>报修时间 {{ reportDate(row.createdAt) }}</span>
+            <span v-if="row.roundNo != null">第 {{ row.roundNo }} 轮维修</span>
+            <span v-if="role==='admin' && waiting(row)">本阶段已等待 {{waiting(row)}}</span>
+            <span v-if="role==='repairer' && row.visitAt" class="visit-time">上门 {{visit(row)}}</span>
             <span>{{
               (row.allowedActions || [])
                 .flatMap((code) => actions[code] || [])
@@ -442,14 +510,21 @@ onMounted(() =>
             "宿舍报修"
           }}</template></el-table-column
         >
-        <el-table-column label="报修日期" min-width="120">
+        <el-table-column label="报修时间" min-width="165">
           <template #default="{ row }">
             {{ reportDate(row.createdAt) }}
           </template>
         </el-table-column>
+        <el-table-column v-if="role==='admin'" label="本阶段已等待" min-width="125">
+          <template #default="{row}">{{waiting(row)||'—'}}</template>
+        </el-table-column>
+        <el-table-column v-if="role==='repairer'" label="上门安排" min-width="210">
+          <template #default="{row}">{{visit(row)||'—'}}</template>
+        </el-table-column>
+        <el-table-column v-if="stage === 'EXCEPTION' && !taskView" prop="exceptionNote" label="所缺配件或协调原因" min-width="210"/>
         <el-table-column label="阶段"
           ><template #default="{ row }"><span class="order-stage" :data-stage="row.stage">{{
-            row.stage === "REVIEW" && row.snapshot?.itemSnapshot?.needsClassification ? "待归类" : stageNames[row.stage] || row.stage
+            row.stage === "REVIEW" && row.needsClassification ? "待归类" : stageNames[row.stage] || row.stage
           }}</span></template></el-table-column
         >
         <el-table-column label="操作"
@@ -487,11 +562,39 @@ onMounted(() =>
         {{ detail.id }} 号工单（{{ stageNames[detail.stage] || detail.stage }}）
       </h2>
       <el-descriptions :column="2" border>
-        <el-descriptions-item label="报修项目">{{detail.snapshot?.itemSnapshot?.name}}</el-descriptions-item>
+        <el-descriptions-item label="报修人">{{ detail.studentName || '姓名未登记' }}</el-descriptions-item>
+        <el-descriptions-item label="维修人">{{ detail.repairerName || (detail.repairerId ? '姓名未登记' : '待分配') }}</el-descriptions-item>
+        <el-descriptions-item label="报修时间">{{time(detail.createdAt)}}</el-descriptions-item>
         <el-descriptions-item label="预计工时">{{detail.snapshot?.estimatedMinutes}} 分钟</el-descriptions-item>
+        <el-descriptions-item v-if="role==='student' && ['REVIEW','ASSIGN','APPOINTMENT','START'].includes(detail.stage)" label="已等待" :span="2">{{duration((now-Date.parse(detail.createdAt))/1000)}}</el-descriptions-item>
+        <el-descriptions-item label="报修项目">{{detail.snapshot?.itemSnapshot?.name}}</el-descriptions-item>
+        <el-descriptions-item v-if="detail.snapshot?.reportedCategory || (detail.snapshot?.itemSnapshot?.needsClassification && detail.snapshot?.categorySnapshot)" label="学生选择的大类">
+          {{ (detail.snapshot.reportedCategory || detail.snapshot.categorySnapshot).name }}
+        </el-descriptions-item>
+        <el-descriptions-item v-if="detail.snapshot?.reportedItemName" label="学生填写的故障名称">
+          {{ detail.snapshot.reportedItemName }}
+        </el-descriptions-item>
+        <el-descriptions-item label="当前阶段">{{stageNames[detail.stage]}}</el-descriptions-item>
+        <el-descriptions-item label="期望上门">{{detail.snapshot?.timeMode==='WINDOW'?slot(detail.snapshot.windowStart,detail.snapshot.windowEnd):'时间不限'}}</el-descriptions-item>
+        <el-descriptions-item label="上门安排">{{visitSlot?.status==='CONFIRMED'?slot(visitSlot.startAt,visitSlot.endAt):visitSlot?.status==='PROPOSED'?'待确认':'尚未安排'}}</el-descriptions-item>
+        <el-descriptions-item v-if="detail.startedAt" label="本轮开工">{{time(detail.startedAt)}}</el-descriptions-item>
+        <el-descriptions-item v-if="detail.finishedAt" label="本轮完工">{{time(detail.finishedAt)}}</el-descriptions-item>
+        <el-descriptions-item v-if="detail.startedAt && detail.finishedAt" label="本轮耗时">{{duration((Date.parse(detail.finishedAt)-Date.parse(detail.startedAt))/1000)}}</el-descriptions-item>
+        <el-descriptions-item v-if="detail.acceptedAt" label="验收时间">{{time(detail.acceptedAt)}}</el-descriptions-item>
+        <el-descriptions-item v-if="detail.evaluation?.createdAt" label="评价时间">{{time(detail.evaluation.createdAt)}}</el-descriptions-item>
         <el-descriptions-item label="故障说明" :span="2">{{detail.snapshot?.description}}</el-descriptions-item>
         <el-descriptions-item label="报修地点" :span="2">{{[detail.snapshot?.addressSnapshot?.location?.campusName,detail.snapshot?.addressSnapshot?.location?.buildingName,detail.snapshot?.addressSnapshot?.location?.roomNo,detail.snapshot?.addressSnapshot?.publicZone].filter(Boolean).join(' / ')}}</el-descriptions-item>
       </el-descriptions>
+      <p v-if="detail.appointments?.[0]?.status === 'PROPOSED'">
+        {{ detail.appointments[0].remindedAt ? '管理员已提醒 · ' : '' }}待学生确认的新时段 {{ time(detail.appointments[0].startAt) }} 至 {{ time(detail.appointments[0].endAt) }}。请在 {{ time(detail.appointments[0].confirmBy) }} 前处理。
+      </p>
+      <p v-else-if="detail.stage === 'APPOINTMENT' && ['EXPIRED', 'DECLINED'].includes(detail.appointments?.[0]?.status)">尚未安排上门，待师傅重新安排。</p>
+      <p v-else-if="detail.stage === 'START' && detail.appointments?.[0]?.status === 'CONFIRMED'">
+        {{ detail.appointments[0].notificationOnly ? '已改期，上门时间' : '上门时间' }} {{ time(detail.appointments[0].startAt) }} 至 {{ time(detail.appointments[0].endAt) }}
+      </p>
+      <el-alert v-if="detail.exceptionReport?.type === 'MISSING_MATERIAL'" title="等待备料" type="warning" :closable="false">
+        {{ detail.exceptionReport.note }}
+      </el-alert>
       <p>第 {{ detail.roundNo }} 轮维修</p>
 
       <el-button @click="showWorkflow = !showWorkflow">{{
@@ -503,7 +606,7 @@ onMounted(() =>
         type="primary"
         :disabled="busy"
         @click="prepare(option)"
-        >{{ option.label }}</el-button
+        >{{ option.values?.decision === 'RESUME' && detail.exceptionReport?.type === 'MISSING_MATERIAL' ? '材料已备齐，恢复维修' : option.label }}</el-button
       >
       <el-dialog
         v-model="showWorkflow"
@@ -549,7 +652,7 @@ onMounted(() =>
           label-position="top"
           @submit.prevent="submitAction"
         >
-          <h3>{{ action.label }}</h3><el-form-item v-if="action.path==='review' && action.values?.approved && detail.snapshot?.itemSnapshot?.needsClassification" label="归类报修项目"><el-select v-model="fields.itemId" filterable placeholder="搜索并选择报修项目"><el-option v-for="item in classificationItems" :key="item.id" :label="item.name" :value="item.id" /></el-select></el-form-item><p v-if="action.field==='appointment'">仅在需要调整安排时填写。更改已安排的时段需要学生确认，确认前不会按新时段开始维修。</p>
+          <h3>{{ action.label }}</h3><el-form-item v-if="action.path==='review' && action.values?.approved && detail.snapshot?.itemSnapshot?.needsClassification" label="归类报修项目"><el-select v-model="fields.itemId" filterable placeholder="搜索并选择报修项目"><el-option v-for="item in classificationItems" :key="item.id" :label="item.name" :value="item.id" /></el-select></el-form-item><p v-if="action.field==='appointment'">公共区域改期可直接更新。需要学生在场、开门或重新确认入室安排时，会请学生确认。</p>
           <div v-if="recommendations">
             <el-descriptions :column="1" border>
               <el-descriptions-item label="报修事项">{{
@@ -602,6 +705,7 @@ onMounted(() =>
             </el-radio-group>
           </div>
           <template v-if="action.field === 'appointment'">
+            <el-form-item label="本次需要学生到场或开门"><el-switch v-model="fields.needsStudentPresence" /></el-form-item>
             <el-form-item label="改期原因"><el-input v-model="fields.reason" type="textarea" maxlength="500" placeholder="说明为什么需要调整时段" /></el-form-item>
             <el-form-item label="开始"
               ><input v-model="fields.startAt" type="datetime-local" required
@@ -619,15 +723,28 @@ onMounted(() =>
                 value="REASSIGN"
             /></el-select>
           </el-form-item>
-          <el-form-item
-            v-if="['exception', 'reason'].includes(action.field)"
-            label="原因"
-            ><el-input v-model="fields.reason" type="textarea"
-          /></el-form-item>
+          <el-form-item v-if="missingMaterialReport" label="所需配件与数量" required>
+            <PartPicker v-model="fields.material" :parts="parts" :type-id="detail.snapshot.facilitySnapshot?.facilityTypeId"/>
+          </el-form-item>
+          <el-form-item v-if="['exception', 'reason'].includes(action.field)" :label="missingMaterialReport ? '补充说明（选填）' : '原因'">
+            <el-input
+              v-model="fields.reason"
+              type="textarea"
+              :maxlength="missingMaterialReport ? 500 : 1000"
+            />
+          </el-form-item>
           <el-form-item v-if="action.field === 'description'" label="维修结果"
             ><el-input v-model="fields.description" type="textarea"
           /></el-form-item>
-          <section v-if="action.field==='description'" class="material-editor"><h3>本轮材料登记</h3><p>仅记录名称和数量，不涉及库存或成本。</p><div v-for="(material,index) in fields.materials" :key="index" class="material-row"><el-input v-model="material.name" aria-label="材料名称" placeholder="材料名称" maxlength="100"/><el-input-number v-model="material.quantity" aria-label="材料数量" :min="0.001" :max="100000" :precision="3" :step="0.001"/><el-button @click="fields.materials.splice(index,1)">移除</el-button></div><el-button :disabled="fields.materials.length>=20" @click="fields.materials.push({name:'',quantity:1})">添加材料</el-button></section>
+          <section v-if="action.field==='description'">
+            <h3>本轮材料登记</h3>
+            <p v-if="detail.requestedMaterials?.length">已带入本轮申请的配件，请核对实际用量。</p>
+            <div v-for="(_,index) in fields.materials" :key="index" style="display:flex;gap:12px;margin-bottom:16px">
+              <PartPicker v-model="fields.materials[index]" :parts="parts" :type-id="detail.snapshot.facilitySnapshot?.facilityTypeId"/>
+              <el-button @click="fields.materials.splice(index,1)">移除</el-button>
+            </div>
+            <el-button :disabled="fields.materials.length>=20" @click="fields.materials.push({quantity:1})">添加材料</el-button>
+          </section>
           <el-form-item v-if="action.field==='repairerId'" label="人工指定合法维修人员编号"><el-input v-model="fields.repairerId" placeholder="也可指定推荐以外的维修人员编号"/><small>仍由后端校验技能、容量和可用时间；推荐不等于自动派单。</small></el-form-item>
           <template v-if="action.field === 'stars'">
             <el-form-item label="评分"
@@ -644,7 +761,7 @@ onMounted(() =>
         </el-form>
       </component>
       <OrderHistory
-        :key="detail.id + ':' + detail.version"
+        :key="detail.id + ':' + detail.version + ':' + (detail.appointments?.[0]?.remindedAt || '')"
         :order-id="detail.id" :initial-tab="dispatch ? 'images' : 'events'"
       />
     </section>
@@ -704,4 +821,10 @@ onMounted(() =>
   .stage-distribution { grid-template-columns: minmax(0, 1fr); }
   .stage-ring { max-width: 180px; }
 }
+.date-controls{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:12px 0 20px}
+.date-controls :deep(.el-date-editor){max-width:310px;min-width:0}
+.time-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:20px 0 10px}
+.time-metrics div{background:white;padding:16px 20px;border-radius:18px}
+.time-metrics strong{display:block;color:#346584;margin-top:6px;font-size:20px}
+.visit-time{color:#265d81;font-weight:600}
 </style>

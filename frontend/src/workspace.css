@@ -579,7 +579,8 @@ h3 {
   min-width: 230px;
   max-width: 260px;
   flex: 1;
-  background: #e9e0d4;
+  background: #fff;
+  border: 1px solid #dbe2e9;
   padding: 18px;
   border-radius: 24px;
 }
@@ -589,15 +590,25 @@ h3 {
   gap: 12px;
   width: 100%;
   padding: 20px;
-  background: #faf6f1;
-  color: #5c4033;
-  border: 0;
+  background: #fff;
+  color: #263746;
+  border: 1px solid #dbe2e9;
   border-radius: 24px;
   margin: 12px 0;
   cursor: pointer;
 }
-.order-card:hover {
-  background: #e2e7db;
+.order-card:hover,
+.order-card:focus-visible {
+  background: #f3f8fc;
+  border-color: #8da7bb;
+}
+.order-board-status {
+  display: inline-block;
+  width: .55em;
+  height: .55em;
+  margin-inline-end: .45em;
+  border-radius: 50%;
+  background: currentColor;
 }
 .candidate-heading {
   display: block;

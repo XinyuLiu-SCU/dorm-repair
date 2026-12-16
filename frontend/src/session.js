@@ -8,6 +8,7 @@ const routes = [
   ["/dispatch", ["legacy:admin"]],
   ["/schedule", ["legacy:admin", "legacy:repairer"]],
   ["/facilities", ["facility:read"]],
+  ["/parts", ["legacy:admin", "legacy:repairer"]],
   ["/resources", ["legacy:admin", "legacy:repairer"]],
   ["/admin", ["legacy:admin"]],
   ["/repairer", ["legacy:repairer"]],

@@ -37,7 +37,7 @@ class CoreHttpTest {
  private static final AtomicInteger PORT=new AtomicInteger();
  private static final String SECRET=random();
  private static String random(){byte[] b=new byte[32];new java.security.SecureRandom().nextBytes(b);return Base64.getEncoder().encodeToString(b);}
- @DynamicPropertySource static void env(DynamicPropertyRegistry r){r.add("spring.datasource.url",()->"jdbc:postgresql://127.0.0.1:5432/dorm_repair_v2_test_core");r.add("V2_DB_USER",()->System.getenv().getOrDefault("V2_DB_USER","sota"));r.add("V2_DB_PASSWORD",()->System.getenv().getOrDefault("V2_DB_PASSWORD",""));r.add("V2_JWT_SECRET",()->SECRET);}
+ @DynamicPropertySource static void env(DynamicPropertyRegistry r){r.add("spring.datasource.url",()->"jdbc:postgresql://127.0.0.1:5432/dorm_repair_v2_test_core");r.add("V2_DB_USER",()->System.getenv().getOrDefault("V2_DB_USER","postgres"));r.add("V2_DB_PASSWORD",()->System.getenv().getOrDefault("V2_DB_PASSWORD",""));r.add("V2_JWT_SECRET",()->SECRET);}
  @LocalServerPort int port;
  @MockitoSpyBean JdbcTemplate jdbc;
  @Autowired javax.sql.DataSource dataSource;
@@ -74,7 +74,7 @@ class CoreHttpTest {
  @BeforeEach void fixtures()throws Exception{
   for(var p:engine.getRuntimeService().createProcessInstanceQuery().list()){engine.getRuntimeService().deleteProcessInstance(p.getId(),"Synthetic test reset");}
   for(var p:engine.getHistoryService().createHistoricProcessInstanceQuery().list()){engine.getHistoryService().deleteHistoricProcessInstance(p.getId());}
-  jdbc.execute("truncate public.v2_order_event,public.v2_evaluation,public.v2_appointment,public.v2_worker,public.v2_order restart identity cascade");
+  jdbc.execute("truncate public.v2_announcement,public.v2_message_read,public.v2_order_event,public.v2_evaluation,public.v2_appointment,public.v2_worker,public.v2_order restart identity cascade");
   PORT.set(port);auditTarget=AopTestUtils.getUltimateTargetObject(audit);reset(auditTarget);
   new TransactionTemplate(transactionManager).execute(status->{
    jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Void>)c->{V2DatabaseTarget.requireTestReset(c);if(!c.getCatalog().equals("dorm_repair_v2_test_core"))throw new IllegalStateException("Wrong fixture database");return null;});
@@ -120,7 +120,7 @@ class CoreHttpTest {
  }
  JsonNode op(Scenario s,String action,String token,Map<String,Object>body,int status)throws Exception{var b=new HashMap<>(body);var o=call("GET","/api/v2/orders/"+s.order().path("id").asText(),s.student().token(),null,200);b.put("version",o.path("version").asInt());return call("POST","/api/v2/orders/"+o.path("id").asText()+"/"+action,token,b,status);}
  JsonNode assign(Scenario s)throws Exception{op(s,"review",admin,Map.of("approved",true),200);return op(s,"assign",admin,Map.of("repairerId",Long.toString(s.worker().id())),200);}
- JsonNode appointment(Scenario s,int days)throws Exception{var start=java.time.OffsetDateTime.now().plusDays(days).plusHours(1);return op(s,"appointment",s.worker().token(),Map.of("startAt",start.toString(),"endAt",start.plusHours(1).toString(),"reason","Synthetic scheduling change"),200);}
+ JsonNode appointment(Scenario s,int days,boolean... presence)throws Exception{var start=java.time.OffsetDateTime.now().plusDays(days).plusHours(1);return op(s,"appointment",s.worker().token(),Map.of("startAt",start.toString(),"endAt",start.plusHours(1).toString(),"reason","Synthetic scheduling change","needsStudentPresence",presence.length>0&&presence[0]),200);}
 
  @Test void studentWindowAutomaticallySchedulesAndChangesRequireConfirmation()throws Exception{
   var s=scenario(true);var assigned=assign(s);assertEquals("START",assigned.path("stage").asText());
@@ -128,30 +128,110 @@ class CoreHttpTest {
   var start=java.time.OffsetDateTime.now().plusDays(3);
   op(s,"appointment",s.worker().token(),Map.of("startAt",start.toString(),"endAt",start.plusHours(1).toString()),400);
   assertEquals("START",call("GET","/api/v2/orders/"+s.order().path("id").asText(),s.student().token(),null,200).path("stage").asText());
-  assertEquals("APPOINTMENT",appointment(s,3).path("stage").asText());
+  assertEquals("APPOINTMENT",appointment(s,3,true).path("stage").asText());
   op(s,"start",s.worker().token(),Map.of(),409);
   assertEquals("START",op(s,"appointment/decision",s.student().token(),Map.of("accepted",true),200).path("stage").asText());
   op(s,"start",s.worker().token(),Map.of(),200);
  }
+ @Test void publicRescheduleIsNotifiedAndStudentCanFlagConflict()throws Exception{
+  var s=scenario(true);assign(s);
+  var changed=appointment(s,3);
+  assertEquals("START",changed.path("stage").asText());
+  assertFalse(changed.path("studentName").asText().isBlank());
+  assertFalse(changed.path("repairerName").asText().isBlank());
+  var latest=changed.path("appointments").get(0);
+  assertEquals("CONFIRMED",latest.path("status").asText());
+  assertTrue(latest.path("notificationOnly").asBoolean());
+  assertTrue(latest.path("confirmBy").isNull());
+  assertFalse(latest.path("previousStartAt").asText().isBlank());
+  assertEquals(changed.path("repairerName"),latest.path("proposerName"));
+  var history=call("GET","/api/v2/orders/"+changed.path("id").asText()+"/appointments",admin,null,200);
+  assertEquals(latest.path("id"),history.path("items").get(0).path("id"));
+  var declined=op(s,"appointment/decision",s.student().token(),Map.of("accepted",false,"reason","Student unavailable"),200);
+  assertEquals("APPOINTMENT",declined.path("stage").asText());
+  assertEquals("DECLINED",declined.path("appointments").get(0).path("status").asText());
+  assertEquals(changed.path("studentName"),declined.path("appointments").get(0).path("deciderName"));
+ }
+ @Autowired com.dormrepair.v2.core.CoreService coreService;
+ @Test void deadlineReleasesPendingAppointmentAndKeepsTheOrder()throws Exception{
+  var s=scenario(true);assign(s);
+  var proposed=appointment(s,3,true);
+  String id=proposed.path("id").asText();
+  assertTrue(proposed.path("appointments").get(0).hasNonNull("confirmBy"));
+  op(s,"appointment/remind",s.worker().token(),Map.of(),403);
+  assertTrue(op(s,"appointment/remind",admin,Map.of(),200).path("appointments").get(0).hasNonNull("remindedAt"));
+  op(s,"appointment/remind",admin,Map.of(),409);
+  jdbc.update("update v2_appointment set confirm_by=clock_timestamp()-interval '1 second' where order_id=? and status='PROPOSED'",Long.parseLong(id));
+  op(s,"appointment/decision",s.student().token(),Map.of("accepted",true),409);
+  coreService.expireAppointments();
+  coreService.expireAppointments();
+  var order=call("GET","/api/v2/orders/"+id,s.worker().token(),null,200);
+  assertEquals("APPOINTMENT",order.path("stage").asText());
+  assertEquals("EXPIRED",order.path("appointments").get(0).path("status").asText());
+  assertEquals("PROPOSE_APPOINTMENT",order.path("allowedActions").get(0).asText());
+  assertEquals(1,jdbc.queryForObject("select count(*) from v2_order_event where order_id=? and action='APPOINTMENT_EXPIRED'",Integer.class,Long.parseLong(id)));
+ }
  @Test void unknownFacilityFaultRequiresClassificationBeforeDispatch()throws Exception{
   var s=scenario(false);var student=s.student().token();
   String facility=jdbc.queryForObject("select facility_id::text from repair_draft_revision where id=?",String.class,Long.parseLong(s.revision()));
-  var draft=call("POST","/api/v2/drafts",student,Map.of("facilityId",facility,"needsClassification",true,"description","Water under the fixture","contactName","Student","phone","00000000000"),200);
+  String category=jdbc.queryForObject("select category_id::text from repair_item where id=?",String.class,Long.parseLong(s.item()));
+  var draft=call("POST","/api/v2/drafts",student,Map.of("facilityId",facility,"categoryId",category,"needsClassification",true,"customItemName","Water under the fixture","description","Water under the fixture","contactName","Student","phone","00000000000"),200);
   assertTrue(draft.path("complete").asBoolean());String base="/api/v2/drafts/"+draft.path("id").asText();
   var revision=call("GET",base,student,null,200).path("revision");
   var order=call("POST",base+"/submit",student,Map.of("version",1,"revisionId",revision.path("id").asText()),200);
   assertTrue(order.path("snapshot").path("itemSnapshot").path("needsClassification").asBoolean());
+  assertEquals(category,order.path("snapshot").path("categoryId").asText());
+  assertEquals("Water under the fixture",order.path("title").asText());
+  assertTrue(call("GET","/api/v2/orders",student,null,200).path("items").get(0).path("needsClassification").asBoolean());
   var unknown=new Scenario(s.student(),s.worker(),order,s.item(),s.building(),draft.path("id").asText(),revision.path("id").asText());
   op(unknown,"review",admin,Map.of("approved",true),400);
   var classified=op(unknown,"review",admin,Map.of("approved",true,"itemId",s.item()),200);
   assertEquals("ASSIGN",classified.path("stage").asText());
+  assertEquals(category,classified.path("snapshot").path("reportedCategory").path("id").asText());
+  assertEquals("Water under the fixture",classified.path("snapshot").path("reportedItemName").asText());
   assertEquals(s.item(),classified.path("snapshot").path("itemId").asText());
   op(unknown,"assign",admin,Map.of("repairerId",Long.toString(s.worker().id())),200);
  }
+ JsonNode partTotals(String id)throws Exception{
+  for(var part:call("GET","/api/v2/parts",admin,null,200).path("parts"))
+   if(id.equals(part.path("id").asText()))return part;
+  throw new AssertionError("Missing part "+id);
+ }
+ @Test void partsPermissionsAndMaterialHistory()throws Exception{
+  var s=scenario(false);
+  String worker=s.worker().token();
+  call("GET","/api/v2/parts",s.student().token(),null,403);
+  call("POST","/api/v2/parts",worker,Map.of(),403);
+  var types=call("GET","/api/v2/parts",worker,null,200).path("types");
+  var input=new HashMap<String,Object>();
+  input.put("name",newUsername());
+  input.put("unit","piece");
+  input.put("spec","40cm");
+  input.put("typeIds",List.of(types.get(0).path("id").asText()));
+  var id=call("POST","/api/v2/parts",admin,input,200).path("id").asText();
+  assign(s);appointment(s,1);
+  op(s,"start",worker,Map.of(),200);
+  var material=Map.of("partId",id,"version",0,"quantity",2);
+  op(s,"exception",worker,Map.of("type","MISSING_MATERIAL","material",material),200);
+  assertEquals(2,partTotals(id).path("pendingTotals").path("piece").asInt());
+  op(s,"exception/handle",admin,Map.of("decision","RESUME","reason","Ready"),200);
+  assertTrue(partTotals(id).path("pendingTotals").isEmpty());
+  var requested=op(s,"start",worker,Map.of(),200).path("requestedMaterials").get(0);
+  assertEquals("40cm",requested.path("spec").asText());
+  assertEquals(2,requested.path("quantity").asInt());
+  op(s,"result",worker,Map.of("description","Done","materials",List.of(Map.of("partId",id,"version",0,"quantity",1))),200);
+  input.put("id",id);input.put("version",0);input.put("enabled",false);input.put("spec","50cm");
+  call("POST","/api/v2/parts",admin,input,200);
+  var events=call("GET","/api/v2/orders/"+s.order().path("id").asText()+"/events",admin,null,200).path("items");
+  var used=events.get(events.size()-1).path("details").path("materials").get(0);
+  assertEquals("40cm",used.path("spec").asText());
+  assertEquals(1,used.path("quantity").asInt());
+  assertEquals(1,partTotals(id).path("usedTotals").path("piece").asInt());
+ }
  @Test void normalRealProcessAndEvaluation()throws Exception{var s=scenario(false);String id=s.order().path("id").asText();assertFalse(s.order().path("processInstanceId").asText().isBlank());assertEquals("CONVERTED",jdbc.queryForObject("select state from repair_draft where id=?",String.class,Long.parseLong(s.draft())));assertEquals(1,call("GET","/api/v2/workflow/tasks",admin,null,200).path("total").asInt());var rec=call("GET","/api/v2/orders/"+id+"/recommendations",admin,null,200);assertEquals(1,rec.path("candidates").size());assertTrue(rec.path("adminConfirmationRequired").asBoolean());assign(s);assertEquals("START",appointment(s,1).path("stage").asText());op(s,"start",s.worker().token(),Map.of(),200);op(s,"result",s.worker().token(),Map.of("description","Replaced synthetic seal","materials",List.of(Map.of("name","Seal","quantity",2))),200);var completed=op(s,"acceptance",s.student().token(),Map.of("accepted",true),200);assertEquals("COMPLETED",completed.path("status").asText());assertEquals(1,completed.path("records").size());assertTrue(call("GET","/api/v2/orders/"+id+"/workflow",admin,null,200).path("ended").asBoolean());op(s,"evaluation",s.student().token(),Map.of("stars",5,"comment","Synthetic excellent"),200);op(s,"evaluation",s.student().token(),Map.of("stars",5),409);assertEquals(1,call("GET","/api/v2/statistics",admin,null,200).path("ratings").path("count").asInt());var response=HTTP.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/api/v2/orders/"+id+"/bpmn")).header("Authorization","Bearer "+admin).GET().build(),HttpResponse.BodyHandlers.ofString());assertEquals(200,response.statusCode());assertTrue(response.body().contains("subProcess"));assertTrue(call("GET","/api/v2/orders/"+id+"/events",admin,null,200).path("total").asInt()>=8);}
  @Test void rejectionDuplicateAndCrossUserIsolation()throws Exception{var s=scenario(false);String id=s.order().path("id").asText();var other=student();call("GET","/api/v2/orders/"+id,other.token(),null,404);call("GET","/api/v2/orders",other.token(),null,200);call("GET","/api/v2/orders/"+id,null,null,401);op(s,"review",s.student().token(),Map.of("approved",true),403);call("POST","/api/v2/drafts/"+s.draft()+"/submit",s.student().token(),Map.of("version",1,"revisionId",s.revision()),409);var reject=op(s,"review",admin,Map.of("approved",false,"note","Synthetic rejected"),200);assertEquals("REJECTED",reject.path("status").asText());call("POST","/api/v2/orders/"+id+"/review",admin,Map.of("version",0,"approved",true),409);assertTrue(call("GET","/api/v2/orders/"+id+"/workflow",s.student().token(),null,200).path("ended").asBoolean());}
- @Test void adjustmentNegotiationAndTwoReworks()throws Exception{var s=scenario(true);assign(s);assertEquals("APPOINTMENT",appointment(s,2).path("stage").asText());assertEquals("appointmentStudent",call("GET","/api/v2/orders/"+s.order().path("id").asText()+"/workflow",s.student().token(),null,200).path("tasks").get(0).path("node").asText());op(s,"appointment/decision",s.student().token(),Map.of("accepted",false,"reason","Synthetic unavailable"),200);appointment(s,3);op(s,"appointment/decision",s.student().token(),Map.of("accepted",true),200);for(int round=1;round<=3;round++){op(s,"start",s.worker().token(),Map.of(),200);op(s,"result",s.worker().token(),Map.of("description","Synthetic repair round "+round),200);op(s,"acceptance",s.student().token(),round==3?Map.of("accepted",true):Map.of("accepted",false,"reason","Synthetic needs rework"),200);}var o=call("GET","/api/v2/orders/"+s.order().path("id").asText(),s.student().token(),null,200);assertEquals(3,o.path("roundNo").asInt());assertEquals(3,o.path("records").size());assertEquals("COMPLETED",o.path("status").asText());}
- @Test void exceptionResumeAndReassign()throws Exception{var s=scenario(false);assign(s);appointment(s,1);op(s,"start",s.worker().token(),Map.of(),200);op(s,"exception",s.worker().token(),Map.of("type","UNABLE_ENTRY","reason","Synthetic room inaccessible"),200);op(s,"exception/handle",admin,Map.of("decision","RESUME","reason","Synthetic access arranged"),200);op(s,"start",s.worker().token(),Map.of(),200);op(s,"exception",s.worker().token(),Map.of("type","MISSING_MATERIAL","reason","Synthetic no seal"),200);op(s,"exception/handle",admin,Map.of("decision","REASSIGN","reason","Synthetic alternate worker"),200);var w2=createUser(List.of(roleId("REPAIRER")),"REPAIRER");var start=java.time.OffsetDateTime.now().plusDays(1);call("PUT","/api/v2/workers/"+w2.id(),admin,Map.of("version",0,"skills",List.of(Map.of("itemId",s.item(),"level",3)),"availability",List.of(Map.of("startAt",start.toString(),"endAt",start.plusDays(7).toString()))),200);op(s,"assign",admin,Map.of("repairerId",Long.toString(w2.id())),200);call("GET","/api/v2/orders/"+s.order().path("id").asText(),s.worker().token(),null,404);var ns=new Scenario(s.student(),w2,s.order(),s.item(),s.building(),s.draft(),s.revision());appointment(ns,2);op(ns,"start",w2.token(),Map.of(),200);op(ns,"result",w2.token(),Map.of("description","Synthetic replaced"),200);op(ns,"acceptance",s.student().token(),Map.of("accepted",true),200);assertEquals(1,jdbc.queryForObject("select count(*) from v2_appointment where order_id=? and status='CANCELED'",Integer.class,Long.parseLong(s.order().path("id").asText())));}
+ @Test void adjustmentNegotiationAndTwoReworks()throws Exception{var s=scenario(true);assign(s);assertEquals("APPOINTMENT",appointment(s,2,true).path("stage").asText());assertEquals("appointmentStudent",call("GET","/api/v2/orders/"+s.order().path("id").asText()+"/workflow",s.student().token(),null,200).path("tasks").get(0).path("node").asText());op(s,"appointment/decision",s.student().token(),Map.of("accepted",false,"reason","Synthetic unavailable"),200);appointment(s,3,true);op(s,"appointment/decision",s.student().token(),Map.of("accepted",true),200);for(int round=1;round<=3;round++){op(s,"start",s.worker().token(),Map.of(),200);op(s,"result",s.worker().token(),Map.of("description","Synthetic repair round "+round),200);op(s,"acceptance",s.student().token(),round==3?Map.of("accepted",true):Map.of("accepted",false,"reason","Synthetic needs rework"),200);}var o=call("GET","/api/v2/orders/"+s.order().path("id").asText(),s.student().token(),null,200);assertEquals(3,o.path("roundNo").asInt());assertEquals(3,o.path("records").size());assertEquals("COMPLETED",o.path("status").asText());}
+ @Test void exceptionResumeAndReassign()throws Exception{var s=scenario(false);assign(s);appointment(s,1);op(s,"start",s.worker().token(),Map.of(),200);op(s,"exception",s.worker().token(),Map.of("type","UNABLE_ENTRY","reason","Synthetic room inaccessible"),200);op(s,"exception/handle",admin,Map.of("decision","RESUME","reason","Synthetic access arranged"),200);op(s,"start",s.worker().token(),Map.of(),200);op(s,"exception",s.worker().token(),Map.of("type","MISSING_MATERIAL","reason","Seal × 1"),200);var report=call("GET","/api/v2/orders/"+s.order().path("id").asText(),admin,null,200).path("exceptionReport");assertEquals("MISSING_MATERIAL",report.path("type").asText());assertEquals("Seal × 1",report.path("note").asText());op(s,"exception/handle",admin,Map.of("decision","REASSIGN","reason","Synthetic alternate worker"),200);var w2=createUser(List.of(roleId("REPAIRER")),"REPAIRER");var start=java.time.OffsetDateTime.now().plusDays(1);call("PUT","/api/v2/workers/"+w2.id(),admin,Map.of("version",0,"skills",List.of(Map.of("itemId",s.item(),"level",3)),"availability",List.of(Map.of("startAt",start.toString(),"endAt",start.plusDays(7).toString()))),200);op(s,"assign",admin,Map.of("repairerId",Long.toString(w2.id())),200);call("GET","/api/v2/orders/"+s.order().path("id").asText(),s.worker().token(),null,404);var ns=new Scenario(s.student(),w2,s.order(),s.item(),s.building(),s.draft(),s.revision());appointment(ns,2);op(ns,"start",w2.token(),Map.of(),200);op(ns,"result",w2.token(),Map.of("description","Synthetic replaced"),200);op(ns,"acceptance",s.student().token(),Map.of("accepted",true),200);assertEquals(1,jdbc.queryForObject("select count(*) from v2_appointment where order_id=? and status='CANCELED'",Integer.class,Long.parseLong(s.order().path("id").asText())));}
  @Test void transactionalRollbackAfterRealEngineCommands()throws Exception{var s=scenario(false);assign(s);appointment(s,1);op(s,"start",s.worker().token(),Map.of(),200);long id=Long.parseLong(s.order().path("id").asText());long version=jdbc.queryForObject("select version from v2_order where order_id=?",Long.class,id);doThrow(new IllegalStateException("Injected audit failure")).when(auditTarget).record(any(),eq("CORE_RESULT_SUBMITTED"),anyString(),any(),anyMap());op(s,"result",s.worker().token(),Map.of("description","Synthetic rollback"),500);assertEquals(0,jdbc.queryForObject("select count(*) from repair_record where order_id=?",Integer.class,id));assertEquals(version,jdbc.queryForObject("select version from v2_order where order_id=?",Long.class,id));assertEquals("repairWork",engine.getTaskService().createTaskQuery().processInstanceBusinessKey("repair-order:"+id).singleResult().getTaskDefinitionKey());reset(auditTarget);op(s,"result",s.worker().token(),Map.of("description","Synthetic retry"),200);}
  @Test void scheduleConflictAndConcurrentDuplicateReview()throws Exception{var s=scenario(false);String path="/api/v2/orders/"+s.order().path("id").asText()+"/review";var pool=Executors.newFixedThreadPool(2);try{var a=pool.submit(()->raw("POST",path,admin,Map.of("version",0,"approved",true)).status());var b=pool.submit(()->raw("POST",path,admin,Map.of("version",0,"approved",true)).status());assertEquals(Set.of(200,409),Set.of(a.get(),b.get()));}finally{pool.shutdownNow();}op(s,"assign",admin,Map.of("repairerId",Long.toString(s.worker().id())),200);appointment(s,1);call("PUT","/api/v2/workers/"+s.worker().id(),admin,Map.of("version",0,"availability",List.of()),409);call("PUT","/api/v2/workers/me/availability",s.worker().token(),Map.of("version",0,"skills",List.of()),403);call("GET","/api/v2/orders?size=101",admin,null,400);call("GET","/api/v2/statistics",s.student().token(),null,403);}
 
@@ -162,6 +242,54 @@ class CoreHttpTest {
  @Test void confirmedBookingConflictAndRecommendationFiltering()throws Exception{var s=scenario(false);assign(s);var begin=java.time.OffsetDateTime.now().plusDays(2);op(s,"appointment",s.worker().token(),Map.of("startAt",begin.toString(),"endAt",begin.plusHours(1).toString()),200);String facility=jdbc.queryForObject("select facility_id::text from repair_draft_revision where id=?",String.class,Long.parseLong(s.revision()));var u=s.student();var d=call("POST","/api/v2/drafts",u.token(),Map.of("itemId",s.item(),"facilityId",facility,"description","Synthetic overlapping request","contactName","Synthetic contact","phone","00000000000","timeMode","WINDOW","windowStart",begin.toString(),"windowEnd",begin.plusMinutes(30).toString()),200);String rev=call("GET","/api/v2/drafts/"+d.path("id").asText(),u.token(),null,200).path("revision").path("id").asText();var o=call("POST","/api/v2/drafts/"+d.path("id").asText()+"/submit",u.token(),Map.of("version",1,"revisionId",rev),200);String id=o.path("id").asText();var r=call("GET","/api/v2/orders/"+id+"/recommendations",admin,null,200);assertEquals(0,r.path("candidates").size());assertEquals("TIME_CONFLICT",r.path("excluded").get(0).path("reason").asText());var second=new Scenario(u,s.worker(),o,s.item(),s.building(),d.path("id").asText(),rev);assign(second);op(second,"appointment",s.worker().token(),Map.of("startAt",begin.plusMinutes(10).toString(),"endAt",begin.plusHours(1).toString()),409);var other=createUser(List.of(roleId("REPAIRER")),"REPAIRER");call("POST","/api/v2/orders/"+id+"/start",other.token(),Map.of("version",2),404);}
 
  @Test void privateAddressSubmissionRequiresCurrentVerifiedResidency()throws Exception{
- var s=scenario(false);var u=s.student();var room=room("PRIVATE");var address=address(u,room.path("id").asText());var d=call("POST","/api/v2/drafts",u.token(),Map.of("itemId",s.item(),"addressId",address.path("id").asText(),"description","Synthetic private room report"),200);String did=d.path("id").asText();String rev=call("GET","/api/v2/drafts/"+did,u.token(),null,200).path("revision").path("id").asText();call("POST","/api/v2/drafts/"+did+"/submit",u.token(),Map.of("version",1,"revisionId",rev),409);var residency=grant(u,room.path("id").asText(),java.time.OffsetDateTime.now().minusDays(1).toString(),java.time.OffsetDateTime.now().plusDays(30).toString());call("PATCH","/api/v2/residencies/"+residency.path("id").asText(),admin,Map.of("version",0,"enabled",false),200);call("POST","/api/v2/drafts/"+did+"/submit",u.token(),Map.of("version",1,"revisionId",rev),409);call("PATCH","/api/v2/residencies/"+residency.path("id").asText(),admin,Map.of("version",1,"enabled",true),200);var official=call("POST","/api/v2/drafts/"+did+"/submit",u.token(),Map.of("version",1,"revisionId",rev),200);String id=official.path("id").asText();assertEquals(0,call("GET","/api/v2/orders/"+id+"/records",u.token(),null,200).path("total").asInt());assertEquals(0,call("GET","/api/v2/orders/"+id+"/appointments",u.token(),null,200).path("total").asInt());assertTrue(call("GET","/api/v2/system/info",admin,null,200).path("workflowEnabled").asBoolean());assertFalse(engine.getProcessEngineConfiguration().isAsyncExecutorActivate());assertFalse(engine.getProcessEngineConfiguration().isAsyncHistoryExecutorActivate());assertEquals("13",call("GET","/api/v2/system/info",admin,null,200).path("businessMigrationVersion").asText());
+ var s=scenario(false);var u=s.student();var room=room("PRIVATE");var address=address(u,room.path("id").asText());var d=call("POST","/api/v2/drafts",u.token(),Map.of("itemId",s.item(),"addressId",address.path("id").asText(),"description","Synthetic private room report"),200);String did=d.path("id").asText();String rev=call("GET","/api/v2/drafts/"+did,u.token(),null,200).path("revision").path("id").asText();call("POST","/api/v2/drafts/"+did+"/submit",u.token(),Map.of("version",1,"revisionId",rev),409);var residency=grant(u,room.path("id").asText(),java.time.OffsetDateTime.now().minusDays(1).toString(),java.time.OffsetDateTime.now().plusDays(30).toString());call("PATCH","/api/v2/residencies/"+residency.path("id").asText(),admin,Map.of("version",0,"enabled",false),200);call("POST","/api/v2/drafts/"+did+"/submit",u.token(),Map.of("version",1,"revisionId",rev),409);call("PATCH","/api/v2/residencies/"+residency.path("id").asText(),admin,Map.of("version",1,"enabled",true),200);var official=call("POST","/api/v2/drafts/"+did+"/submit",u.token(),Map.of("version",1,"revisionId",rev),200);String id=official.path("id").asText();assertEquals(0,call("GET","/api/v2/orders/"+id+"/records",u.token(),null,200).path("total").asInt());assertEquals(0,call("GET","/api/v2/orders/"+id+"/appointments",u.token(),null,200).path("total").asInt());assertTrue(call("GET","/api/v2/system/info",admin,null,200).path("workflowEnabled").asBoolean());assertFalse(engine.getProcessEngineConfiguration().isAsyncExecutorActivate());assertFalse(engine.getProcessEngineConfiguration().isAsyncHistoryExecutorActivate());assertEquals("17",call("GET","/api/v2/system/info",admin,null,200).path("businessMigrationVersion").asText());
+ }
+
+ @Test void reportDateRangeAppliedBeforePaging()throws Exception{
+   var s=scenario(false);
+   long id=s.order().path("id").asLong();
+   jdbc.update("update public.repair_order set created_at=timestamp '2026-01-31 23:59:59' where id=?",id);
+   String day="?fromDate=2026-01-31&toDate=2026-01-31";
+   for(String path:List.of("/api/v2/orders","/api/v2/workflow/tasks","/api/v2/statistics")){
+     assertEquals(1,call("GET",path+day,admin,null,200).path("total").asInt());
+     assertEquals(0,call("GET",path+"?fromDate=2026-02-01",admin,null,200).path("total").asInt());
+     call("GET",path+"?fromDate=2026-02-01&toDate=2026-01-31",admin,null,400);
+   }
+ }
+
+ @Test void messageIsolation()throws Exception{
+   var s=scenario(false);
+   String count="/api/v2/messages/count", news="/api/v2/announcements";
+   var student=s.student().token();var worker=s.worker().token();
+   assertEquals(1,call("GET",count,admin,null,200).path("events").asInt());
+   assertEquals(0,call("GET",count,worker,null,200).path("events").asInt());
+   assign(s);
+   assertEquals(1,call("GET",count,worker,null,200).path("events").asInt());
+   assertEquals(2,call("GET",count,student,null,200).path("events").asInt());
+   var body=Map.of("title","Notice","body","Content","pinned",true);
+   call("POST",news,student,body,403);
+   call("GET","/api/v2/messages?kind=manage",worker,null,403);
+   String id=call("POST",news,admin,body,200).path("id").asText();
+   assertTrue(call("GET","/api/v2/messages?kind=notice",student,null,200).path("items").get(0).path("pinned").asBoolean());
+   call("POST","/api/v2/messages/read",student,Map.of("kind","notice","id",id),200);
+   assertEquals(0,call("GET",count,student,null,200).path("notices").asInt());
+   assertEquals(1,call("GET",count,worker,null,200).path("notices").asInt());
+   call("POST","/api/v2/messages/read",worker,Map.of("all",true),200);
+   assertEquals(0,call("GET",count,worker,null,200).path("events").asInt());
+   call("POST",news+"/"+id,admin,Map.of("action","withdraw"),200);
+   assertEquals(0,call("GET",count,admin,null,200).path("notices").asInt());
+ }
+
+ @Test void miniProgramEndToEndWrites()throws Exception{
+   var s=scenario(false);
+   call("POST","/api/v2/parts",admin,Map.of("name","隔离测试密封圈"+newUsername(),"spec","标准","unit","个","typeIds",List.of()),200);
+   var profileRole=createRole(Set.of("profile:read","profile:write","profile:password"));
+   var roleIds=new ArrayList<String>(jdbc.queryForList("select role_id::text from public.sys_user_role where user_id=?",String.class,s.student().id()));roleIds.add(Long.toString(profileRole));
+   call("PUT","/api/v2/users/"+s.student().id()+"/roles",admin,Map.of("version",userVersion(s.student().id()),"roleIds",roleIds),200);
+   var refreshedStudent=login(s.student().username(),password);
+   var ctx=Map.of("port",port,"student",refreshedStudent,"worker",s.worker().token(),"admin",admin,"order",s.order().path("id").asText(),"item",s.item(),"workerId",Long.toString(s.worker().id()));
+   var pb=new ProcessBuilder("node",java.nio.file.Path.of("..","tests","mini-e2e.cjs").toAbsolutePath().toString());
+   pb.environment().put("MINI_TEST_CONTEXT",json.writeValueAsString(ctx));pb.redirectErrorStream(true);
+   var process=pb.start();String output=new String(process.getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);assertEquals(0,process.waitFor(),output);assertTrue(output.contains("MINI_E2E_PASS"),output);
  }
 }
