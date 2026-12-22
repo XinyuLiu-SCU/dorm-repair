@@ -4,3 +4,56 @@ input{height:92rpx;line-height:48rpx;padding:20rpx 22rpx}textarea{min-height:190
 .mini-calendar{display:grid;grid-template-columns:repeat(7,1fr);gap:4rpx;margin-top:20rpx}.mini-calendar>view{text-align:center;padding:12rpx 2rpx;background:white;border:1rpx solid #e4ecf4;min-height:50rpx}.mini-calendar .working{background:#e6f2ed;color:#27634a}.mini-calendar .rest{background:#f4f6f8;color:#81919d}.mini-count{font-size:18rpx}.mini-calendar .empty{border:0}
 
 .pie{width:240rpx;height:240rpx;border-radius:50%;margin:30rpx auto;border:12rpx solid #f2f6fa} .card textarea{min-height:180rpx}
+
+/* Shared phone layout for student, repairer and administrator. */
+page { background:#f3f6fa; color:#182d40; font-size:28rpx; }
+.wrap { box-sizing:border-box; width:100%; max-width:720px; margin:0 auto; padding:24rpx; }
+.wrap.signed { padding-bottom:calc(126rpx + env(safe-area-inset-bottom)); }
+.card { border:1rpx solid #e1e9f2; border-radius:24rpx; padding:26rpx; margin-bottom:20rpx; overflow-wrap:anywhere; }
+.hero { background:#173d61; border-color:#173d61; color:#fff; margin-bottom:22rpx; }
+.hero .tag,.hero .muted { color:#dbe9fa; }
+.title { font-size:42rpx; margin:10rpx 0; }
+.subtitle { font-size:32rpx; line-height:1.4; }
+button { min-height:88rpx; border-radius:16rpx; background:#1c5a92; line-height:1.35; display:flex; align-items:center; justify-content:center; padding:14rpx; }
+button::after { border:0; }
+button.secondary { background:#eaf2fa; color:#214f77; }
+button[disabled] { background:#edf1f5; color:#657587; }
+.row { flex-wrap:wrap; }
+.row button { flex:1; min-width:125rpx; }
+.row picker { min-width:0; }
+input,textarea,.select { border:1rpx solid #dde7f1; }
+.select { overflow-wrap:anywhere; }
+.tabs { gap:6rpx; padding:6rpx; }
+.tabs view { flex:1; min-width:0; padding:18rpx 4rpx; text-align:center; }
+.error { background:#fff0ee; border-radius:14rpx; padding:18rpx; }
+.bottom-nav { position:fixed; z-index:20; left:0; right:0; bottom:0; display:flex; padding:8rpx 16rpx calc(8rpx + env(safe-area-inset-bottom)); background:#fff; border-top:1rpx solid #dbe4ee; box-shadow:0 -6rpx 22rpx rgba(30,60,90,.06); }
+button.nav-item { flex:1; width:auto; min-width:0; background:#fff; color:#425b73; font-size:27rpx; margin:0 4rpx; }
+button.nav-item.active { background:#e8f2ff; color:#154e85; font-weight:700; }
+.nav-count { background:#a03539; color:#fff; border-radius:30rpx; padding:2rpx 8rpx; margin-left:6rpx; font-size:20rpx; }
+button.refresh-button { width:auto; min-height:72rpx; margin:0 0 18rpx auto; font-size:25rpx; }
+.quick-actions,.overview-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12rpx; }
+.quick-actions button { margin-top:12rpx; }
+.overview-metrics>view { display:flex; flex-direction:column; gap:5rpx; background:#f0f5fb; border-radius:16rpx; padding:18rpx; color:#34516c; }
+.metric-number { font-size:40rpx; font-weight:700; color:#173d61; }
+.order { border-left:6rpx solid #70a2d0; }
+.order .tag { display:block; }
+.badge { white-space:nowrap; }
+.stage-REVIEW,.stage-ASSIGN,.stage-ACCEPT { background:#fff3d4; color:#724800; }
+.stage-START,.stage-WORK,.stage-APPOINTMENT { background:#e5f1ff; color:#205685; }
+.stage-COMPLETED { background:#e0f3e9; color:#205d3b; }
+.stage-EXCEPTION,.stage-REJECTED { background:#fce7e7; color:#8e3035; }
+
+page { background:#f6f9f5; color:#24372d; }
+.card { border-color:#dfe8dd; }
+button, .tabs .active { background:#315c46; color:#fff; }
+button.secondary, .refresh-button { background:#eef4e9; color:#315c46; }
+input, textarea, .select { background:#f6f9f5; border-color:#dfe8dd; color:#24372d; }
+.bottom-nav .nav-item.active { color:#315c46; background:#eef4e9; }
+.campus-hero { position:relative; overflow:hidden; background:#315c46; border-color:#315c46; padding:32rpx; }
+.campus-hero-photo, .campus-hero-shade { position:absolute; inset:0; width:100%; height:100%; }
+.campus-hero-shade { background:linear-gradient(90deg,rgba(21,45,33,.94),rgba(21,45,33,.55)); }
+.campus-hero-content { position:relative; }
+.campus-hero-top { display:flex; align-items:center; justify-content:space-between; min-height:60rpx; gap:12rpx; }
+.campus-hero .tag, .campus-hero .muted { color:#f0f6ed; }
+.campus-hero .hero-logout { flex:none; width:auto; margin:0; padding:0 20rpx; line-height:60rpx; font-size:24rpx; background:#fff; color:#315c46; }
+.report-heading .subtitle { margin:0; }.report-heading .report-back { flex:none; width:auto; min-width:0; min-height:64rpx; margin:0; padding:0 24rpx; font-size:26rpx; }

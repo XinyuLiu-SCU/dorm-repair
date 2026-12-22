@@ -6,9 +6,9 @@
   ],
   "window": {
     "navigationBarTitleText": "宿舍报修服务",
-    "navigationBarBackgroundColor": "#e9f1f8",
+    "navigationBarBackgroundColor": "#f6f9f5",
     "navigationBarTextStyle": "black",
-    "backgroundColor": "#e9f1f8"
+    "backgroundColor": "#f6f9f5"
   },
   "style": "v2"
 }
